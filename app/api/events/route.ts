@@ -16,11 +16,14 @@ export async function POST(request: Request) {
     if (!/^[a-z0-9-]+$/.test(eventId) || !/^custom-[a-z0-9_-]+$/.test(templateId)) throw new ApiError('Invalid event or template ID.')
     const eventTemplateId = `custom-event-${eventId}-${crypto.randomUUID()}`
     await transaction(async client => {
-      const { rows: [pdf] } = await client.query('SELECT content FROM runtime_files WHERE path = $1', [`templates/${templateId}.pdf`])
+      const { rows: [pdf] } = await client.query('SELECT 1 FROM runtime_files WHERE path = $1 FOR UPDATE', [`templates/${templateId}.pdf`])
       if (!pdf) throw new ApiError('Upload a certificate template before creating an event.')
       await client.query('INSERT INTO events(event_id, event_name, template_id, created_at) VALUES ($1,$2,$3,$4)', [eventId, eventName, eventTemplateId, new Date().toISOString()])
       await client.query('INSERT INTO runtime_files(path, content, updated_at) SELECT $1, content, $2 FROM runtime_files WHERE path = $3', [`templates/${eventTemplateId}.pdf`, new Date().toISOString(), `templates/${templateId}.pdf`])
       await client.query('INSERT INTO runtime_files(path, content, updated_at) SELECT $1, content, $2 FROM runtime_files WHERE path = $3', [`templates/${eventTemplateId}.json`, new Date().toISOString(), `templates/${templateId}.json`])
+      if (/^custom-draft-[a-f0-9-]{36}$/.test(templateId)) {
+        await client.query('DELETE FROM runtime_files WHERE path IN ($1, $2)', [`templates/${templateId}.pdf`, `templates/${templateId}.json`])
+      }
     })
     return NextResponse.json({ eventId, templateId: eventTemplateId }, { status: 201 })
   } catch (error) { return apiError(error) }

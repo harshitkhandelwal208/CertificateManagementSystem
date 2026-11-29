@@ -18,9 +18,9 @@ export interface CertificateSummary {
   eventName: string;
   templateId: string;
   status: 'Pending' | 'Issued' | 'Revoked' | 'Failed';
-  createdAt: string;
-  issuedAt: string | null;
-  revokedAt: string | null;
+  createdAtUtc: string;
+  issuedAtUtc: string | null;
+  revokedAtUtc: string | null;
   revocationReason: string | null;
 }
 

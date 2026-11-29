@@ -9,26 +9,23 @@ import { Stepper } from "@/components/dashboard/stepper"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel, FieldDescription, FieldGroup } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
 import { loadDraft, saveDraft } from "@/lib/event-draft"
 
 export default function NewEventPage() {
   const router = useRouter()
   const [name, setName] = useState("")
-  const [description, setDescription] = useState("")
 
   useEffect(() => {
     const draft = loadDraft()
     if (draft) {
       setName(draft.name)
-      setDescription(draft.description)
     }
   }, [])
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!name.trim()) return
-    saveDraft({ name: name.trim(), description: description.trim() })
+    saveDraft({ name: name.trim(), templateKey: loadDraft()?.templateKey ?? `draft-${crypto.randomUUID()}` })
     router.push("/events/new/template")
   }
 
@@ -47,7 +44,7 @@ export default function NewEventPage() {
           <div className="flex size-11 items-center justify-center rounded-full bg-primary/10 text-primary">
             <CalendarDays className="size-5" />
           </div>
-          <Stepper steps={["Event details", "Design", "Confirm"]} current={1} />
+          <Stepper steps={["Event details", "Upload template", "Confirm"]} current={1} />
           <h1 className="font-serif text-2xl font-semibold text-foreground">Create a new event</h1>
           <p className="text-sm text-muted-foreground">
             Give your event a name. You&apos;ll upload a certificate template and add recipients next.
@@ -64,19 +61,10 @@ export default function NewEventPage() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 autoFocus
+                maxLength={200}
                 required
               />
-              <FieldDescription>This appears on the certificate and in your events list.</FieldDescription>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="event-description">Description (optional)</FieldLabel>
-              <Textarea
-                id="event-description"
-                placeholder="A short description of what this credential recognizes"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={3}
-              />
+              <FieldDescription>This appears in your events list and on the public verification page.</FieldDescription>
             </Field>
           </FieldGroup>
 

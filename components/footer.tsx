@@ -12,15 +12,13 @@ export function Footer() {
           <span>Clinically Evolve &bull; Credential Operations Platform &bull; &copy; {currentYear}</span>
         </div>
         <div className="flex items-center gap-4">
-          <a
-            href={process.env.NEXT_PUBLIC_VERIFICATION_URL || "http://localhost:5001"}
-            target="_blank"
-            rel="noopener noreferrer"
+          <Link
+            href="/verify"
             className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors"
           >
             Public Verification Portal
             <ExternalLink className="size-3" />
-          </a>
+          </Link>
         </div>
       </div>
     </footer>

@@ -44,8 +44,7 @@ function PreviewContent() {
         <Stepper steps={["Event details", "Upload template", "Confirm"]} current={3} />
         <h1 className="font-serif text-2xl font-semibold text-foreground sm:text-3xl">Confirm your sample</h1>
         <p className="max-w-xl text-sm text-muted-foreground">
-          Here&apos;s a preview of what recipients will receive, complete with a scannable QR code and
-          verified signatures. Continue when you&apos;re happy with the design.
+          Check the certificate background and name placement for your recipients. Continue when you&apos;re happy with the design.
         </p>
       </div>
 
@@ -74,8 +73,7 @@ function PreviewContent() {
               Digital signatures
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-              Signatures render exactly as configured for this design, giving credentials an authentic,
-              signed-off look.
+              Each issued PDF is digitally signed and can be checked in the public verification portal.
             </p>
           </div>
           <div className="rounded-xl border border-border bg-card p-5">

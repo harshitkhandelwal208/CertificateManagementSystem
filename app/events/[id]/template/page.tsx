@@ -7,7 +7,7 @@ import { ArrowLeft, ArrowRight } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/dashboard/app-shell"
 import { Stepper } from "@/components/dashboard/stepper"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { CertStage } from "@/components/credential/cert-stage"
 import { PdfUploadZone } from "@/components/template/pdf-upload-zone"
 import { CustomPdfPreview, useCustomPdfTemplate } from "@/components/template/custom-pdf-preview"
@@ -62,7 +62,7 @@ export default function SelectTemplatePage() {
       <div className="mt-10 flex items-center justify-end gap-3 border-t border-border/70 pt-6">
         <Button variant="outline" render={<Link href="/events" />}>Cancel</Button>
         {customTemplate.pdfUrl && !uploading ? (
-          <Button render={<Link href={`/events/${params.id}/preview`} />}>Continue <ArrowRight data-icon="inline-end" /></Button>
+          <Link href={`/events/${params.id}/preview`} className={buttonVariants()}>Continue <ArrowRight data-icon="inline-end" /></Link>
         ) : (
           <Button disabled>Continue <ArrowRight data-icon="inline-end" /></Button>
         )}

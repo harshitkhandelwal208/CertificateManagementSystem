@@ -7,24 +7,25 @@ import { ArrowLeft, ArrowRight } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/dashboard/app-shell"
 import { Stepper } from "@/components/dashboard/stepper"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { PdfUploadZone } from "@/components/template/pdf-upload-zone"
 import { CustomPdfPreview, useCustomPdfTemplate } from "@/components/template/custom-pdf-preview"
-import { loadDraft } from "@/lib/event-draft"
+import { loadDraft, type EventDraft } from "@/lib/event-draft"
 
 export default function NewEventTemplatePage() {
   const router = useRouter()
-  const [draftChecked, setDraftChecked] = useState(false)
+  const [draft, setDraft] = useState<EventDraft | null>(null)
   const [uploading, setUploading] = useState(false)
-  const customTemplate = useCustomPdfTemplate("new-event")
+  const customTemplate = useCustomPdfTemplate(draft?.templateKey ?? "")
 
   useEffect(() => {
-    if (!loadDraft()?.name) {
+    const current = loadDraft()
+    if (!current) {
       toast.error("No event in progress", { description: "Start by naming your event." })
       router.replace("/events/new")
       return
     }
-    setDraftChecked(true)
+    setDraft(current)
   }, [router])
 
   async function handlePdfUpload(file: File) {
@@ -45,7 +46,7 @@ export default function NewEventTemplatePage() {
       <Link href="/events/new" className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" /> Back to event details
       </Link>
-      {draftChecked && (
+      {draft && (
         <>
           <div className="mb-8 flex flex-col gap-1.5">
             <Stepper steps={["Event details", "Upload template", "Confirm"]} current={2} />
@@ -60,7 +61,7 @@ export default function NewEventTemplatePage() {
             <div className="lg:sticky lg:top-24 lg:self-start">
               <p className="mb-3 text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">Live preview</p>
               {customTemplate.pdfUrl ? (
-                <CustomPdfPreview storageKey="new-event" className="rise" />
+                <CustomPdfPreview storageKey={draft.templateKey} className="rise" />
               ) : (
                 <div className="flex min-h-64 items-center justify-center rounded-xl border border-dashed border-border bg-muted/20 p-8 text-center text-sm text-muted-foreground">
                   Upload a PDF, PNG, JPG, or JPEG to see your certificate preview.
@@ -71,7 +72,7 @@ export default function NewEventTemplatePage() {
           <div className="mt-10 flex items-center justify-end gap-3 border-t border-border/70 pt-6">
             <Button variant="outline" render={<Link href="/events/new" />}>Cancel</Button>
             {customTemplate.pdfUrl && !uploading ? (
-              <Button render={<Link href="/events/new/preview" />}>Continue <ArrowRight data-icon="inline-end" /></Button>
+              <Link href="/events/new/preview" className={buttonVariants()}>Continue <ArrowRight data-icon="inline-end" /></Link>
             ) : (
               <Button disabled>Continue <ArrowRight data-icon="inline-end" /></Button>
             )}

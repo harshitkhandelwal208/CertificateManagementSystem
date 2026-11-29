@@ -506,3 +506,81 @@
   src: url("/api/templates/times-font?weight=bold") format("truetype");
   font-weight: 700;
 }
+
+.workspace {
+  color-scheme: light;
+  --background: #f6f7fb;
+  --foreground: #191b2e;
+  --card: #fff;
+  --card-foreground: #191b2e;
+  --popover: #fff;
+  --popover-foreground: #191b2e;
+  --primary: #5941bd;
+  --primary-foreground: #fff;
+  --secondary: #efedf8;
+  --secondary-foreground: #32286a;
+  --muted: #eeeff5;
+  --muted-foreground: #595d74;
+  --accent: #eeeafd;
+  --accent-foreground: #483491;
+  --border: #e1e3ed;
+  --input: #ced1e0;
+  --ring: #6a51ce;
+  --destructive: #b82748;
+  --warning: #8d540e;
+  --warning-foreground: #fff;
+  --success: #16704d;
+  --success-foreground: #fff;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.workspace-sidebar {
+  color-scheme: dark;
+  background: #17182a;
+  border-color: #292b41;
+  --primary: #cbc0ff;
+  --border: #37394f;
+  --muted: #282a40;
+  --muted-foreground: #acafc3;
+}
+
+.workspace-nav-link {
+  color: #b8bbce;
+  transition: background-color .16s ease, color .16s ease;
+}
+
+.workspace-nav-link:hover,
+.workspace-nav-link:focus-visible {
+  background: #26283f;
+  color: #fff;
+}
+
+.workspace-nav-active,
+.workspace-nav-active:hover {
+  background: #353052;
+  color: #ebe5ff;
+}
+
+.workspace h1.font-serif,
+.workspace h2.font-serif,
+.workspace h3.font-serif {
+  font-family: var(--font-sans), system-ui, sans-serif;
+  letter-spacing: -0.035em;
+}
+
+.workspace-hero {
+  background: radial-gradient(ellipse at 93% 12%, #6250a1 0%, transparent 53%),
+    linear-gradient(111deg, #211d3b, #392c69 69%, #45317d);
+}
+
+.workspace-hero-art {
+  background-image: radial-gradient(circle, rgb(231 219 255 / 25%) 1px, transparent 1px);
+  background-size: 14px 14px;
+  mask-image: linear-gradient(to right, transparent, black 25%, black 85%, transparent);
+}
+
+.workspace-hero-certificate {
+  background: linear-gradient(145deg, #fcfaff, #d9cdfc);
+  box-shadow: 0 14px 37px #17102f77;
+}

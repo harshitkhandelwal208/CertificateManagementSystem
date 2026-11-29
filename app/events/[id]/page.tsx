@@ -56,14 +56,11 @@ export default function EventDetailPage({ params }: { params: Promise<{ id: stri
   const { id } = use(params)
   const [detail, setDetail] = useState<EventDetail | null>(null)
   const [loading, setLoading] = useState(true)
-  const [isPolling, setIsPolling] = useState(false)
 
   // Revocation state
   const [revokingCert, setRevokingCert] = useState<CertificateSummary | null>(null)
   const [revocationReason, setRevocationReason] = useState("")
   const [isSubmittingRevocation, setIsSubmittingRevocation] = useState(false)
-
-  const verificationBase = process.env.NEXT_PUBLIC_VERIFICATION_URL || "http://localhost:5001"
 
   async function loadDetail() {
     try {
@@ -84,25 +81,6 @@ export default function EventDetailPage({ params }: { params: Promise<{ id: stri
   useEffect(() => {
     loadDetail()
   }, [id])
-
-  async function handlePollNow() {
-    setIsPolling(true)
-    try {
-      const res = await fetch(`/api/events/${encodeURIComponent(id)}/poll`, { method: "POST" })
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}))
-        throw new Error(errorData.error || "Event has no active Google Sheets configuration to poll.")
-      }
-      toast.success("Poll triggered", { description: "Checked linked Google Form responses for new entries." })
-      await loadDetail()
-    } catch (err: any) {
-      toast.info("Sheets Polling Info", {
-        description: err.message || "Configure Google Sheets credentials in appsettings.json to enable auto-sync.",
-      })
-    } finally {
-      setIsPolling(false)
-    }
-  }
 
   async function handleConfirmRevocation() {
     if (!revokingCert) return
@@ -134,7 +112,7 @@ export default function EventDetailPage({ params }: { params: Promise<{ id: stri
           ...detail,
           certificates: detail.certificates.map((c) =>
             c.publicId === revokingCert.publicId
-              ? { ...c, status: "Revoked", revokedAt: new Date().toISOString(), revocationReason: revocationReason.trim() }
+              ? { ...c, status: "Revoked", revokedAtUtc: new Date().toISOString(), revocationReason: revocationReason.trim() }
               : c
           ),
         })
@@ -175,16 +153,6 @@ export default function EventDetailPage({ params }: { params: Promise<{ id: stri
     <AppShell
       action={
         <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handlePollNow}
-            disabled={isPolling}
-            title="Poll linked Google Sheet responses"
-          >
-            <RefreshCw className={`size-3.5 ${isPolling ? "animate-spin" : ""}`} />
-            <span className="hidden sm:inline">Sync Responses</span>
-          </Button>
           <Button render={<Link href={`/events/${detail.eventId}/issue?template=${encodeURIComponent(detail.templateId)}&custom=${detail.templateId?.startsWith("custom-") ? "1" : "0"}&customKey=${encodeURIComponent(detail.templateId)}&name=${encodeURIComponent(detail.eventName)}`} />}>
             <Send data-icon="inline-start" />
             Issue Credentials
@@ -202,7 +170,7 @@ export default function EventDetailPage({ params }: { params: Promise<{ id: stri
 
       <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h1 className="font-serif text-2xl font-semibold text-foreground sm:text-3xl">{detail.eventName}</h1>
             <span
               className="rounded-full px-2.5 py-0.5 text-xs font-medium border"
@@ -231,8 +199,12 @@ export default function EventDetailPage({ params }: { params: Promise<{ id: stri
         </div>
       </div>
 
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-base font-semibold text-foreground">Cohort Credentials ({credentialList.length})</h2>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-foreground">Credentials ({detail.totalCount})</h2>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" render={<Link href={`/events/${encodeURIComponent(detail.eventId)}/template`} />}>Replace template</Button>
+          <Button variant="outline" size="sm" render={<Link href={`/certificates?eventId=${encodeURIComponent(detail.eventId)}`} />}>View in registry</Button>
+        </div>
       </div>
 
       {credentialList.length > 0 ? (
@@ -264,7 +236,7 @@ export default function EventDetailPage({ params }: { params: Promise<{ id: stri
                   <TableCell className="text-muted-foreground text-xs">{cert.participantEmail ?? "—"}</TableCell>
                   <TableCell className="font-mono text-xs text-muted-foreground">{cert.certificateNumber}</TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {cert.issuedAt ? formatDate(cert.issuedAt) : "—"}
+                    {cert.issuedAtUtc ? formatDate(cert.issuedAtUtc) : "—"}
                   </TableCell>
                   <TableCell>
                     <Badge className={statusStyles[cert.status] ?? ""} variant="secondary">
@@ -276,23 +248,25 @@ export default function EventDetailPage({ params }: { params: Promise<{ id: stri
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1.5">
                       {/* Download PDF */}
-                      <a
-                        href={`/api/certificates/${cert.publicId}/download`}
-                        download
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                        title="Download cryptographically signed PDF"
-                      >
-                        <Download className="size-3.5" />
-                        <span className="hidden sm:inline">PDF</span>
-                      </a>
+                      {cert.status === "Issued" && (
+                        <a
+                          href={`/api/certificates/${cert.publicId}/download`}
+                          download
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                          title="Download cryptographically signed PDF"
+                        >
+                          <Download className="size-3.5" />
+                          <span className="hidden sm:inline">PDF</span>
+                        </a>
+                      )}
 
                       {/* Verify on independent portal */}
                       <a
-                        href={`${verificationBase}/verify/${cert.publicId}`}
+                        href={`/verify/${encodeURIComponent(cert.publicId)}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                        title="Open verification in independent portal"
+                        title="Open public verification"
                       >
                         <ExternalLink className="size-3.5" />
                         <span className="hidden sm:inline">Verify</span>

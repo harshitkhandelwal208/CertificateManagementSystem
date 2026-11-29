@@ -58,6 +58,7 @@ export function useCustomPdfTemplate(storageKey: string) {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
+    if (!storageKey) return
     let objectUrl: string | null = null
     let active = true
 

@@ -1,7 +1,8 @@
 "use client"
 
 import { useState } from "react"
-import { Loader2, Mail, Lock, ShieldAlert } from "lucide-react"
+import Link from "next/link"
+import { Loader2, Mail, Lock, ShieldCheck } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -42,19 +43,18 @@ export default function LoginPage() {
 
   return (
     <AuthShell
-      title="NGO Operations Console"
-      description="Authorized staff access for certificate issuance, cohort tracking, and verification management."
+      title="Sign in to your workspace"
+      description="Manage events and issue certificates for Clinically Evolve."
       footer={
-        <div className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground/80">
-          <ShieldAlert className="size-3.5" />
-          <span>Restricted system &bull; All administrative actions are cryptographically signed</span>
-        </div>
+        <Link href="/verify" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+          <ShieldCheck className="size-4" aria-hidden="true" /> Verify a certificate
+        </Link>
       }
     >
       <form className="flex flex-col gap-5" onSubmit={handleSubmit} noValidate>
         <FieldGroup>
           <Field>
-            <FieldLabel htmlFor="email">Staff Email Address</FieldLabel>
+            <FieldLabel htmlFor="email">Staff email</FieldLabel>
             <InputGroup>
               <InputGroupAddon>
                 <Mail data-icon="inline-start" />
@@ -64,7 +64,7 @@ export default function LoginPage() {
                 name="email"
                 type="email"
                 autoComplete="email"
-                placeholder="admin@credentia.local"
+                placeholder="name@example.org"
                 required
                 disabled={submitting}
               />
@@ -97,7 +97,7 @@ export default function LoginPage() {
               Signing in…
             </>
           ) : (
-            "Sign In to Operations Console"
+            "Sign in"
           )}
         </Button>
       </form>

@@ -1,7 +1,8 @@
 "use client"
 
-import { useEffect, useState, useMemo } from "react"
+import { Suspense, useEffect, useState } from "react"
 import Link from "next/link"
+import { useSearchParams } from "next/navigation"
 import { 
   Award, 
   Search, 
@@ -12,7 +13,8 @@ import {
   AlertTriangle, 
   X, 
   Loader2, 
-  Filter,
+  ChevronLeft,
+  ChevronRight,
   RefreshCw
 } from "lucide-react"
 import { toast } from "sonner"
@@ -31,7 +33,7 @@ import {
 } from "@/components/ui/table"
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from "@/components/ui/empty"
 import { formatDate } from "@/lib/format"
-import type { CertificateSummary } from "@/lib/types"
+import type { CertificateSummary, PaginatedResult } from "@/lib/types"
 
 const statusStyles: Record<string, string> = {
   Issued: "bg-success/10 text-success border-success/20",
@@ -50,51 +52,66 @@ function getInitials(name: string) {
 }
 
 export default function CertificatesRegistryPage() {
+  return <Suspense fallback={<AppShell><p role="status" className="text-sm text-muted-foreground">Loading certificates…</p></AppShell>}><CertificatesRegistry /></Suspense>
+}
+
+function CertificatesRegistry() {
+  const eventId = useSearchParams().get("eventId")
+  return <RegistryResults key={eventId ?? ""} eventId={eventId} />
+}
+
+function RegistryResults({ eventId }: { eventId: string | null }) {
   const [certificates, setCertificates] = useState<CertificateSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState("")
-  const [statusFilter, setStatusFilter] = useState<"All" | "Issued" | "Revoked">("All")
+  const [statusFilter, setStatusFilter] = useState("All")
+  const [page, setPage] = useState(1)
+  const [totalCount, setTotalCount] = useState(0)
+  const [refresh, setRefresh] = useState(0)
+  const [loadError, setLoadError] = useState(false)
+  const pageSize = 25
   
   // Revocation modal state
   const [revokingCert, setRevokingCert] = useState<CertificateSummary | null>(null)
   const [revocationReason, setRevocationReason] = useState("")
   const [isSubmittingRevocation, setIsSubmittingRevocation] = useState(false)
 
-  const verificationBase = process.env.NEXT_PUBLIC_VERIFICATION_URL || "http://localhost:5001"
-
-  async function loadCertificates() {
-    setLoading(true)
-    try {
-      const res = await fetch("/api/certificates?page=1&pageSize=100")
-      if (!res.ok) throw new Error("Failed to load certificates")
-      const data = await res.json()
-      setCertificates(data.items || [])
-    } catch (err: any) {
-      toast.error("Could not load certificates", { description: err.message })
-    } finally {
-      setLoading(false)
-    }
-  }
-
   useEffect(() => {
-    loadCertificates()
-  }, [])
+    const controller = new AbortController()
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+    if (eventId) params.set("eventId", eventId)
+    if (search.trim()) params.set("search", search.trim())
+    if (statusFilter !== "All") params.set("status", statusFilter)
 
-  const filteredCertificates = useMemo(() => {
-    return certificates.filter((cert) => {
-      const matchesStatus = statusFilter === "All" || cert.status === statusFilter
-      const q = search.toLowerCase().trim()
-      if (!q) return matchesStatus
+    setLoading(true)
+    setLoadError(false)
+    const timeout = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/certificates?${params}`, { signal: controller.signal })
+        if (!res.ok) throw new Error("Failed to load certificates")
+        const data: PaginatedResult<CertificateSummary> = await res.json()
+        if (controller.signal.aborted) return
+        const lastPage = Math.max(1, Math.ceil(data.totalCount / pageSize))
+        if (page > lastPage) {
+          setPage(lastPage)
+          return
+        }
+        setCertificates(data.items)
+        setTotalCount(data.totalCount)
+        setLoading(false)
+      } catch {
+        if (!controller.signal.aborted) {
+          setLoadError(true)
+          setLoading(false)
+        }
+      }
+    }, search ? 200 : 0)
 
-      const matchesSearch =
-        cert.participantName.toLowerCase().includes(q) ||
-        cert.certificateNumber.toLowerCase().includes(q) ||
-        (cert.participantEmail && cert.participantEmail.toLowerCase().includes(q)) ||
-        cert.eventName.toLowerCase().includes(q)
-
-      return matchesStatus && matchesSearch
-    })
-  }, [certificates, search, statusFilter])
+    return () => {
+      window.clearTimeout(timeout)
+      controller.abort()
+    }
+  }, [eventId, page, refresh, search, statusFilter])
 
   async function handleConfirmRevocation() {
     if (!revokingCert) return
@@ -120,14 +137,7 @@ export default function CertificatesRegistryPage() {
         description: `Certificate for ${revokingCert.participantName} has been revoked.`,
       })
 
-      // Update local state
-      setCertificates((prev) =>
-        prev.map((c) =>
-          c.publicId === revokingCert.publicId
-            ? { ...c, status: "Revoked", revokedAt: new Date().toISOString(), revocationReason: revocationReason.trim() }
-            : c
-        )
-      )
+      setRefresh((previous) => previous + 1)
       setRevokingCert(null)
       setRevocationReason("")
     } catch (err: any) {
@@ -140,56 +150,56 @@ export default function CertificatesRegistryPage() {
   return (
     <AppShell
       action={
-        <Button variant="outline" size="sm" onClick={loadCertificates} disabled={loading}>
+        <Button variant="outline" size="sm" onClick={() => setRefresh((previous) => previous + 1)} disabled={loading}>
           <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
           Refresh
         </Button>
       }
     >
       <div className="mb-8 flex flex-col gap-1.5">
-        <h1 className="font-serif text-3xl font-semibold text-foreground">Certificate Registry</h1>
+        <h1 className="text-3xl font-bold tracking-tight text-foreground">Certificate registry</h1>
         <p className="text-sm text-muted-foreground">
-          Complete audit trail of all credentials issued across your cohorts. Directly download signed PDFs, audit verification, or manage revocations.
+          Find certificates across events, download signed PDFs, verify credentials, and manage revocations.
         </p>
       </div>
 
+      {eventId && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          Event filter
+          <Link className="font-semibold text-primary hover:underline" href={`/events/${encodeURIComponent(eventId)}`}>View event</Link>
+          <Link className="ml-auto text-primary hover:underline" href="/certificates">Clear event filter</Link>
+        </div>
+      )}
+
       {/* Filters & Search Toolbar */}
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-3">
         <div className="relative w-full max-w-sm">
           <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Search by recipient, cert #, email..."
+            type="search"
+            aria-label="Search certificates"
+            placeholder="Search by name, ID, or event"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(event) => { setSearch(event.target.value); setPage(1) }}
             className="pl-9"
           />
         </div>
 
-        <div className="flex items-center gap-2">
-          <Filter className="size-3.5 text-muted-foreground" />
-          <span className="text-xs text-muted-foreground">Status:</span>
-          {(["All", "Issued", "Revoked"] as const).map((filter) => (
-            <button
-              key={filter}
-              type="button"
-              onClick={() => setStatusFilter(filter)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
-                statusFilter === filter
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
-              }`}
-            >
-              {filter}
-            </button>
-          ))}
-        </div>
+        <label className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+          Status
+          <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1) }} className="h-8 rounded-md border border-input bg-card px-2 text-sm text-foreground focus-visible:outline-2">
+            {["All", "Issued", "Pending", "Revoked", "Failed"].map((status) => <option key={status}>{status}</option>)}
+          </select>
+        </label>
       </div>
 
       {loading ? (
-        <div className="flex h-48 items-center justify-center">
-          <Loader2 className="size-6 animate-spin text-muted-foreground" />
+        <div className="flex h-48 items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" /> Loading certificates…
         </div>
-      ) : filteredCertificates.length > 0 ? (
+      ) : loadError ? (
+        <p role="alert" className="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">Could not load certificates. Use Refresh to try again.</p>
+      ) : certificates.length > 0 ? (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
           <Table>
             <TableHeader>
@@ -203,7 +213,7 @@ export default function CertificatesRegistryPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredCertificates.map((cert) => (
+              {certificates.map((cert) => (
                 <TableRow key={cert.publicId}>
                   <TableCell>
                     <div className="flex items-center gap-2.5">
@@ -225,7 +235,7 @@ export default function CertificatesRegistryPage() {
                     <span className="font-mono text-xs text-muted-foreground">{cert.certificateNumber}</span>
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {cert.issuedAt ? formatDate(cert.issuedAt) : "—"}
+                    {cert.issuedAtUtc ? formatDate(cert.issuedAtUtc) : "—"}
                   </TableCell>
                   <TableCell>
                     <Badge className={statusStyles[cert.status] ?? ""} variant="secondary">
@@ -237,23 +247,25 @@ export default function CertificatesRegistryPage() {
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1.5">
                       {/* Download PDF */}
-                      <a
-                        href={`/api/certificates/${cert.publicId}/download`}
-                        download
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                        title="Download cryptographically signed PDF"
-                      >
-                        <Download className="size-3.5" />
-                        <span className="hidden lg:inline">PDF</span>
-                      </a>
+                      {cert.status === "Issued" && (
+                        <a
+                          href={`/api/certificates/${cert.publicId}/download`}
+                          download
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                          title="Download cryptographically signed PDF"
+                        >
+                          <Download className="size-3.5" />
+                          <span className="hidden lg:inline">PDF</span>
+                        </a>
+                      )}
 
                       {/* Verify on independent portal */}
                       <a
-                        href={`${verificationBase}/verify/${cert.publicId}`}
+                        href={`/verify/${encodeURIComponent(cert.publicId)}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                        title="Open in independent verification portal"
+                        title="Open public verification"
                       >
                         <ExternalLink className="size-3.5" />
                         <span className="hidden lg:inline">Verify</span>
@@ -287,6 +299,15 @@ export default function CertificatesRegistryPage() {
               ))}
             </TableBody>
           </Table>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
+            <p className="text-xs text-muted-foreground" role="status">
+              {(page - 1) * pageSize + 1}–{(page - 1) * pageSize + certificates.length} of {totalCount.toLocaleString("en-US")} certificates
+            </p>
+            <nav aria-label="Certificate pages" className="flex gap-2">
+              <Button size="sm" variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}><ChevronLeft data-icon="inline-start" /> Previous</Button>
+              <Button size="sm" variant="outline" disabled={page * pageSize >= totalCount} onClick={() => setPage(page + 1)}>Next <ChevronRight data-icon="inline-end" /></Button>
+            </nav>
+          </div>
         </div>
       ) : (
         <Empty>
@@ -296,7 +317,7 @@ export default function CertificatesRegistryPage() {
             </EmptyMedia>
             <EmptyTitle>No certificates found</EmptyTitle>
             <EmptyDescription>
-              {search || statusFilter !== "All"
+              {search || eventId || statusFilter !== "All"
                 ? "No credentials match your search criteria."
                 : "No certificates have been issued yet. Create an event to begin."}
             </EmptyDescription>

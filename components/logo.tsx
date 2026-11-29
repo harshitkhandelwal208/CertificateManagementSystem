@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils"
 
-export function LogoMark({ className }: { className?: string }) {
+export function LogoMark({ className, decorative = false }: { className?: string; decorative?: boolean }) {
   return (
     <div
       className={cn(
@@ -10,7 +10,7 @@ export function LogoMark({ className }: { className?: string }) {
     >
       <img
         src="/logo.png"
-        alt="Clinically Evolve"
+        alt={decorative ? "" : "Clinically Evolve"}
         className="h-full w-full object-contain"
         loading="eager"
       />

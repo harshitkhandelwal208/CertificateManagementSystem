@@ -79,13 +79,14 @@ function IssueContent() {
   }, [layout?.fontFamily, layout?.fontWeight])
 
   const activeRecipientCount = mode === "manual" ? manualRecipients.filter((r) => r.name.trim()).length : csvRecipients.length
-  const canSubmit = templateId.startsWith("custom-") && Boolean(layout) && consent && !submitting && (
+  const canSubmit = templateId.startsWith("custom-") && Boolean(layout) && !timesUnavailable && consent && !submitting && (
     (mode === "manual" && recipientsValid && manualRecipients.length > 0) ||
     (mode === "csv" && csvRecipients.length > 0)
   )
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (!canSubmit) return
     setSubmitting(true)
 
     try {
@@ -197,7 +198,7 @@ function IssueContent() {
       <form onSubmit={handleSubmit} className="flex flex-col gap-8">
         <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
           <Tabs value={mode} onValueChange={(v) => setMode(String(v))}>
-            <TabsList>
+            <TabsList className="w-full justify-start overflow-x-auto sm:w-fit">
               <TabsTrigger value="manual">
                 <UserPlus data-icon="inline-start" />
                 Manual Entry
@@ -226,7 +227,7 @@ function IssueContent() {
               />
             </TabsContent>
             <TabsContent value="sheets" className="mt-5">
-              <GoogleSheetsPanel />
+              <GoogleSheetsPanel onUploadCsv={() => setMode("csv")} />
             </TabsContent>
           </Tabs>
         </div>
@@ -234,7 +235,7 @@ function IssueContent() {
         <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
           <FieldLabel>Certificate template</FieldLabel>
           {templateId ? (
-            <p className="mt-2 text-sm text-muted-foreground">Your uploaded template will be used for these certificates.</p>
+            <p className="mt-2 text-sm text-muted-foreground">Your uploaded template will be used for these certificates. <Link className="font-medium text-primary underline" href={`/events/${params.id}/template`}>Replace template</Link></p>
           ) : (
             <p className="mt-2 text-sm text-muted-foreground">Upload a certificate template before issuing. <Link className="font-medium text-primary underline" href={`/events/${params.id}/template`}>Upload template</Link></p>
           )}
