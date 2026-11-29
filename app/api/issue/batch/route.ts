@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { recipients, eventId, eventName, templateId, layout } = body;
+    const { recipients, eventId, eventName, templateId, layout, nameColor } = body;
 
     if (!Array.isArray(recipients) || recipients.length === 0) {
       return NextResponse.json({ error: 'Recipients must be a non-empty array' }, { status: 400 });
@@ -22,6 +22,7 @@ export async function POST(request: Request) {
       eventName,
       templateId,
       layout,
+      nameColor,
     });
 
     // Format for existing frontend components: array of results

@@ -1,8 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import { useState } from "react"
-import { useRouter, useParams } from "next/navigation"
+import { Suspense, useState } from "react"
+import { useRouter, useParams, useSearchParams } from "next/navigation"
 import { ArrowLeft, ArrowRight, Check, Upload } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/dashboard/app-shell"
@@ -12,13 +12,16 @@ import { CertificatePreview } from "@/components/certificate-preview"
 import { CertStage } from "@/components/credential/cert-stage"
 import { PdfUploadZone } from "@/components/template/pdf-upload-zone"
 import { CustomPdfPreview, useCustomPdfTemplate } from "@/components/template/custom-pdf-preview"
+import { NameColorPicker, parseNameColor } from "@/components/template/name-color-picker"
 import { credentialTemplates } from "@/lib/templates"
 import { cn } from "@/lib/utils"
 
-export default function SelectTemplatePage() {
+function SelectTemplateContent() {
   const router = useRouter()
   const params = useParams<{ id: string }>()
+  const searchParams = useSearchParams()
   const [selected, setSelected] = useState(credentialTemplates[0].id)
+  const [nameColor, setNameColor] = useState(() => parseNameColor(searchParams.get("nameColor")))
   const [showUploadModal, setShowUploadModal] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [showCustomPreview, setShowCustomPreview] = useState(false)
@@ -129,6 +132,8 @@ export default function SelectTemplatePage() {
               </p>
             </div>
           )}
+
+          {!showCustomPreview && <NameColorPicker value={nameColor} onChange={setNameColor} />}
         </div>
 
         <div className="lg:sticky lg:top-24 lg:self-start">
@@ -145,6 +150,7 @@ export default function SelectTemplatePage() {
                 eventName="Your Event Name"
                 issueDate="Sep 20th, 2026"
                 credentialId="preview-mode"
+                nameColor={nameColor}
               />
             )}
           </CertStage>
@@ -155,11 +161,19 @@ export default function SelectTemplatePage() {
         <Button variant="outline" render={<Link href="/events" />}>
           Cancel
         </Button>
-        <Button render={<Link href={`/events/${params.id}/preview?template=${selected}&custom=${showCustomPreview ? "1" : "0"}`} />}>
+        <Button render={<Link href={`/events/${params.id}/preview?template=${selected}&custom=${showCustomPreview ? "1" : "0"}&nameColor=${encodeURIComponent(nameColor)}`} />}>
           Continue
           <ArrowRight data-icon="inline-end" />
         </Button>
       </div>
     </AppShell>
+  )
+}
+
+export default function SelectTemplatePage() {
+  return (
+    <Suspense>
+      <SelectTemplateContent />
+    </Suspense>
   )
 }

@@ -94,7 +94,7 @@ export default async function VerifyCertificatePage({
   if (!verification) notFound()
 
   const certificateRecord = getCertificateByPublicId(id)
-  const templateId = verification.templateId || certificateRecord?.templateId || "heritage-rust"
+  const templateId = verification.templateId || certificateRecord?.templateId || "default"
   const isCustomTemplate = templateId.toLowerCase().startsWith("custom-")
   const template = resolveTemplate(templateId)
   const accent = template.accent

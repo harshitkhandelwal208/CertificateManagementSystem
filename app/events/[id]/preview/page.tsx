@@ -9,6 +9,7 @@ import { Stepper } from "@/components/dashboard/stepper"
 import { Button } from "@/components/ui/button"
 import { CertificatePreview } from "@/components/certificate-preview"
 import { CustomPdfPreview, useCustomPdfTemplate } from "@/components/template/custom-pdf-preview"
+import { parseNameColor } from "@/components/template/name-color-picker"
 import { credentialTemplates } from "@/lib/templates"
 
 function PreviewContent() {
@@ -16,6 +17,7 @@ function PreviewContent() {
   const searchParams = useSearchParams()
   const templateId = searchParams.get("template") ?? credentialTemplates[0].id
   const showCustomPreview = searchParams.get("custom") === "1"
+  const nameColor = parseNameColor(searchParams.get("nameColor"))
   const template = credentialTemplates.find((t) => t.id === templateId) ?? credentialTemplates[0]
   const customTemplate = useCustomPdfTemplate(`event:${params.id}`)
   const [eventName, setEventName] = useState(params.id)
@@ -32,7 +34,7 @@ function PreviewContent() {
   return (
     <AppShell>
       <Link
-        href={`/events/${params.id}/template`}
+        href={`/events/${params.id}/template?nameColor=${encodeURIComponent(nameColor)}`}
         className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
       >
         <ArrowLeft className="size-4" />
@@ -60,6 +62,7 @@ function PreviewContent() {
               eventName={eventName}
               issueDate="Sep 20th, 2026"
               credentialId="7b6c197e-d663-44e4-b455-1d0c864e1425"
+              nameColor={nameColor}
             />
           )}
         </div>
@@ -100,7 +103,7 @@ function PreviewContent() {
         <Button variant="outline" render={<Link href={`/events/${params.id}/template`} />}>
           Back
         </Button>
-        <Button render={<Link href={`/events/${params.id}/issue?template=${templateId}&custom=${showCustomPreview ? "1" : "0"}&customKey=event:${params.id}&name=${encodeURIComponent(eventName)}`} />}>
+        <Button render={<Link href={`/events/${params.id}/issue?template=${templateId}&custom=${showCustomPreview ? "1" : "0"}&customKey=event:${params.id}&name=${encodeURIComponent(eventName)}&nameColor=${encodeURIComponent(nameColor)}`} />}>
           Looks good, continue
           <ArrowRight data-icon="inline-end" />
         </Button>

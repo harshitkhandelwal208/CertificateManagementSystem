@@ -104,7 +104,7 @@ if (args.Length > 0 && (args[0] == "issue" || args[0] == "issue-batch"))
             new Dictionary<string, string>());
 
         var (certificate, _) = await repository.GetOrCreateAsync(submission, eventOptions, CancellationToken.None);
-        var artifact = await artifacts.CreateAsync(certificate, body.Layout, CancellationToken.None);
+        var artifact = await artifacts.CreateAsync(certificate, body.Layout, CancellationToken.None, body.NameColor);
         await repository.MarkIssuedAsync(certificate.Id, artifact.ArtifactPath, artifact.Sha256, artifact.SignerThumbprint, eventOptions, CancellationToken.None);
 
         var result = new
@@ -168,7 +168,7 @@ if (args.Length > 0 && (args[0] == "issue" || args[0] == "issue-batch"))
                     new Dictionary<string, string>());
 
                 var (cert, _) = await repository.GetOrCreateAsync(submission, eventOptions, CancellationToken.None);
-                var artifact = await artifacts.CreateAsync(cert, body.Layout, CancellationToken.None);
+                var artifact = await artifacts.CreateAsync(cert, body.Layout, CancellationToken.None, body.NameColor);
                 await repository.MarkIssuedAsync(cert.Id, artifact.ArtifactPath, artifact.Sha256, artifact.SignerThumbprint, eventOptions, CancellationToken.None);
                 results.Add(new
                 {
@@ -336,7 +336,7 @@ app.MapPost("/internal/demo/issue", async (DemoIssueRequest body, HttpRequest re
         new Dictionary<string, string>());
 
     var (certificate, _) = await repository.GetOrCreateAsync(submission, eventOptions, ct);
-    var artifact = await artifacts.CreateAsync(certificate, body.Layout, ct);
+    var artifact = await artifacts.CreateAsync(certificate, body.Layout, ct, body.NameColor);
     await repository.MarkIssuedAsync(certificate.Id, artifact.ArtifactPath, artifact.Sha256, artifact.SignerThumbprint, eventOptions, ct);
     return Results.Created($"/verify/{certificate.PublicId}", new { certificate.PublicId, certificate.CertificateNumber, verifyPath = $"/verify/{certificate.PublicId}" });
 });
@@ -380,7 +380,7 @@ app.MapPost("/internal/issue/batch", async (BatchIssueRequest body, HttpRequest 
                 new Dictionary<string, string>());
 
             var (certificate, _) = await repository.GetOrCreateAsync(submission, eventOptions, ct);
-            var artifact = await artifacts.CreateAsync(certificate, body.Layout, ct);
+            var artifact = await artifacts.CreateAsync(certificate, body.Layout, ct, body.NameColor);
             await repository.MarkIssuedAsync(certificate.Id, artifact.ArtifactPath, artifact.Sha256, artifact.SignerThumbprint, eventOptions, ct);
             results.Add(new
             {

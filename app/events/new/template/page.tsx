@@ -1,8 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import { useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
+import { Suspense, useEffect, useState } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeft, ArrowRight, Check, Upload } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/dashboard/app-shell"
@@ -11,13 +11,16 @@ import { Button } from "@/components/ui/button"
 import { CertificatePreview } from "@/components/certificate-preview"
 import { PdfUploadZone } from "@/components/template/pdf-upload-zone"
 import { CustomPdfPreview, useCustomPdfTemplate } from "@/components/template/custom-pdf-preview"
+import { NameColorPicker, parseNameColor } from "@/components/template/name-color-picker"
 import { credentialTemplates } from "@/lib/templates"
 import { loadDraft } from "@/app/events/new/page"
 import { cn } from "@/lib/utils"
 
-export default function NewEventTemplatePage() {
+function NewEventTemplateContent() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const [selected, setSelected] = useState(credentialTemplates[0].id)
+  const [nameColor, setNameColor] = useState(() => parseNameColor(searchParams.get("nameColor")))
   const [draftChecked, setDraftChecked] = useState(false)
   const [showUploadModal, setShowUploadModal] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -143,6 +146,8 @@ export default function NewEventTemplatePage() {
                   </p>
                 </div>
               )}
+
+              {!showCustomPreview && <NameColorPicker value={nameColor} onChange={setNameColor} />}
             </div>
 
             <div className="lg:sticky lg:top-24 lg:self-start">
@@ -160,6 +165,7 @@ export default function NewEventTemplatePage() {
                   eventName="Your Event Name"
                   issueDate="Sep 20th, 2026"
                   credentialId="preview-mode"
+                  nameColor={nameColor}
                 />
               )}
             </div>
@@ -169,7 +175,7 @@ export default function NewEventTemplatePage() {
             <Button variant="outline" render={<Link href="/events/new" />}>
               Cancel
             </Button>
-            <Button render={<Link href={`/events/new/preview?template=${selected}&custom=${showCustomPreview ? "1" : "0"}`} />}>
+            <Button render={<Link href={`/events/new/preview?template=${selected}&custom=${showCustomPreview ? "1" : "0"}&nameColor=${encodeURIComponent(nameColor)}`} />}>
               Continue
               <ArrowRight data-icon="inline-end" />
             </Button>
@@ -177,5 +183,13 @@ export default function NewEventTemplatePage() {
         </>
       )}
     </AppShell>
+  )
+}
+
+export default function NewEventTemplatePage() {
+  return (
+    <Suspense>
+      <NewEventTemplateContent />
+    </Suspense>
   )
 }

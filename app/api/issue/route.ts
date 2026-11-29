@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { fullName, eventId, eventName, email, phone, templateId, layout } = body;
+    const { fullName, eventId, eventName, email, phone, templateId, layout, nameColor } = body;
 
     if (!fullName || typeof fullName !== 'string' || !fullName.trim()) {
       return NextResponse.json({ error: 'FullName is required.' }, { status: 400 });
@@ -20,6 +20,7 @@ export async function POST(request: Request) {
       phone: phone?.trim(),
       templateId: templateId?.trim(),
       layout,
+      nameColor,
     });
 
     return NextResponse.json(result);

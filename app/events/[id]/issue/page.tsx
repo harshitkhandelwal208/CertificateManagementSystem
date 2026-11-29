@@ -21,6 +21,7 @@ import {
 import { CsvDropzone, type ParsedRecipient } from "@/components/issue/csv-dropzone"
 import { ManualRecipients } from "@/components/issue/manual-recipients"
 import { GoogleSheetsPanel } from "@/components/issue/google-sheets-panel"
+import { parseNameColor } from "@/components/template/name-color-picker"
 import { credentialTemplates } from "@/lib/templates"
 
 interface Recipient {
@@ -37,6 +38,7 @@ function IssueContent() {
     ? `custom-${customTemplateKey.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "")}`
     : null
   const defaultTemplate = customTemplateId ?? searchParams.get("template") ?? credentialTemplates[0].id
+  const nameColor = parseNameColor(searchParams.get("nameColor"))
   const [templateId, setTemplateId] = useState(defaultTemplate)
   const [eventCustomTemplate, setEventCustomTemplate] = useState<string | null>(null)
   const [consent, setConsent] = useState(false)
@@ -99,6 +101,7 @@ function IssueContent() {
             eventId: params.id,
             eventName: eventName,
             templateId,
+            nameColor,
           }),
         })
         if (!res.ok) {
@@ -121,6 +124,7 @@ function IssueContent() {
             eventId: params.id,
             eventName: eventName,
             templateId,
+            nameColor,
           }),
         })
         if (!res.ok) {

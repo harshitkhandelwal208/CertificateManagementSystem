@@ -39,6 +39,7 @@ export interface SingleIssueParams {
   phone?: string
   templateId?: string
   layout?: TemplateLayoutConfig
+  nameColor?: string
 }
 
 export interface SingleIssueResult {
@@ -61,6 +62,7 @@ export interface BatchIssueParams {
   templateId?: string
   recipients: BatchRecipient[]
   layout?: TemplateLayoutConfig
+  nameColor?: string
 }
 
 export interface BatchIssueResult {
