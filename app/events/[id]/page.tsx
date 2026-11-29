@@ -1,385 +1,93 @@
 "use client"
 
-import { useEffect, useState, use } from "react"
+import { use, useEffect, useState } from "react"
 import Link from "next/link"
-import { notFound } from "next/navigation"
-import { 
-  ArrowLeft, 
-  Send, 
-  Download, 
-  ExternalLink, 
-  ShieldCheck, 
-  ShieldX, 
-  Users, 
-  RefreshCw, 
-  AlertTriangle, 
-  X, 
-  Loader2 
-} from "lucide-react"
-import { toast } from "sonner"
+import { ArrowUpRight, Award, CalendarDays, FileText, LoaderCircle, Send, UsersRound } from "lucide-react"
 import { AppShell } from "@/components/dashboard/app-shell"
-import { Button } from "@/components/ui/button"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { Badge } from "@/components/ui/badge"
-import { Progress } from "@/components/ui/progress"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription, EmptyContent } from "@/components/ui/empty"
-import { CountUp } from "@/components/dashboard/count-up"
-import { resolveTemplate } from "@/lib/templates"
+import { CertificateList, CertificatePagination } from "@/components/dashboard/certificate-list"
+import { WorkspaceBack, WorkspaceHeading, WorkspaceState } from "@/components/dashboard/workspace-heading"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { formatDate } from "@/lib/format"
-import type { EventDetail, CertificateSummary } from "@/lib/types"
+import { resolveTemplate } from "@/lib/templates"
+import type { EventDetail } from "@/lib/types"
 
-const statusStyles: Record<string, string> = {
-  Issued: "bg-success/10 text-success border-success/20",
-  Pending: "bg-warning/15 text-warning border-warning/20",
-  Revoked: "bg-destructive/10 text-destructive border-destructive/20",
-  Failed: "bg-destructive/10 text-destructive border-destructive/20",
-}
-
-function getInitials(name: string) {
-  return name
-    .split(" ")
-    .map((n) => n[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase()
-}
+const pageSize = 25
 
 export default function EventDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
+  const base = `/events/${encodeURIComponent(id)}`
   const [detail, setDetail] = useState<EventDetail | null>(null)
-  const [loading, setLoading] = useState(true)
-
-  // Revocation state
-  const [revokingCert, setRevokingCert] = useState<CertificateSummary | null>(null)
-  const [revocationReason, setRevocationReason] = useState("")
-  const [isSubmittingRevocation, setIsSubmittingRevocation] = useState(false)
-
-  async function loadDetail() {
-    try {
-      const res = await fetch(`/api/events/${encodeURIComponent(id)}`)
-      if (res.status === 404) {
-        notFound()
-      }
-      if (!res.ok) throw new Error("Could not load event")
-      const data = await res.json()
-      setDetail(data)
-    } catch (err: any) {
-      toast.error("Failed to load event details", { description: err.message })
-    } finally {
-      setLoading(false)
-    }
-  }
+  const [page, setPage] = useState(1)
+  const [refresh, setRefresh] = useState(0)
+  const [status, setStatus] = useState<"loading" | "ready" | "missing" | "error">("loading")
+  function reload() { setRefresh((previous) => previous + 1) }
 
   useEffect(() => {
-    loadDetail()
-  }, [id])
-
-  async function handleConfirmRevocation() {
-    if (!revokingCert) return
-    if (!revocationReason.trim()) {
-      toast.error("Reason required", { description: "Please provide a reason for certificate revocation." })
-      return
-    }
-
-    setIsSubmittingRevocation(true)
-    try {
-      const res = await fetch(`/api/certificates/${revokingCert.publicId}/revoke`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: revocationReason.trim() }),
-      })
-
-      if (!res.ok) {
-        const errorText = await res.text()
-        throw new Error(errorText || "Revocation request failed")
+    const controller = new AbortController()
+    setStatus("loading")
+    async function load() {
+      try {
+        const response = await fetch(`/api/events/${encodeURIComponent(id)}?page=${page}&pageSize=${pageSize}`, { signal: controller.signal })
+        if (controller.signal.aborted) return
+        if (response.status === 404) { setStatus("missing"); return }
+        if (!response.ok) throw new Error("Could not load event")
+        const data: EventDetail = await response.json()
+        if (controller.signal.aborted) return
+        setDetail(data)
+        setStatus("ready")
+      } catch {
+        if (!controller.signal.aborted) setStatus("error")
       }
-
-      toast.success("Certificate Revoked", {
-        description: `Certificate for ${revokingCert.participantName} has been revoked.`,
-      })
-
-      // Update local state
-      if (detail) {
-        setDetail({
-          ...detail,
-          certificates: detail.certificates.map((c) =>
-            c.publicId === revokingCert.publicId
-              ? { ...c, status: "Revoked", revokedAtUtc: new Date().toISOString(), revocationReason: revocationReason.trim() }
-              : c
-          ),
-        })
-      }
-
-      setRevokingCert(null)
-      setRevocationReason("")
-    } catch (err: any) {
-      toast.error("Revocation failed", { description: err.message })
-    } finally {
-      setIsSubmittingRevocation(false)
     }
-  }
+    void load()
+    return () => controller.abort()
+  }, [id, page, refresh])
 
-  if (loading) {
-    return (
-      <AppShell>
-        <div className="flex h-64 items-center justify-center">
-          <Loader2 className="size-6 animate-spin text-muted-foreground" />
-        </div>
-      </AppShell>
-    )
-  }
-
-  if (!detail) {
-    return (
-      <AppShell>
-        <div className="p-8 text-center text-muted-foreground">Event not found.</div>
-      </AppShell>
-    )
-  }
-
-  const template = resolveTemplate(detail.templateId)
-  const credentialList = detail.certificates || []
-  const progress = detail.totalCount > 0 ? Math.round((detail.issuedCount / detail.totalCount) * 100) : 0
+  const loading = status === "loading"
+  const issue = <Link className={buttonVariants()} href={`${base}/issue`}><Send data-icon="inline-start" /> Issue certificates</Link>
 
   return (
-    <AppShell
-      action={
-        <div className="flex items-center gap-2">
-          <Button render={<Link href={`/events/${detail.eventId}/issue?template=${encodeURIComponent(detail.templateId)}&custom=${detail.templateId?.startsWith("custom-") ? "1" : "0"}&customKey=${encodeURIComponent(detail.templateId)}&name=${encodeURIComponent(detail.eventName)}`} />}>
-            <Send data-icon="inline-start" />
-            Issue Credentials
-          </Button>
+    <AppShell>
+      <WorkspaceHeading title={detail?.eventName ?? "Event details"} description={detail?.earliestCreatedAt ? `Created ${formatDate(detail.earliestCreatedAt)}` : undefined} action={detail && issue}>
+        <WorkspaceBack href="/events">All events</WorkspaceBack>
+      </WorkspaceHeading>
+      {detail && <dl className="mb-5 grid gap-2 min-[420px]:grid-cols-3 sm:mb-6 sm:gap-4">
+        <div className="staff-panel flex items-center gap-3 px-3 py-3 sm:px-4">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-primary"><Award className="size-4" aria-hidden="true" /></span>
+          <div><dt className="text-xs font-semibold text-muted-foreground">Active certificates</dt><dd className="text-lg font-extrabold tabular-nums">{detail.issuedCount}</dd></div>
         </div>
-      }
-    >
-      <Link
-        href="/events"
-        className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <ArrowLeft className="size-4" />
-        Back to events
-      </Link>
-
-      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="font-serif text-2xl font-semibold text-foreground sm:text-3xl">{detail.eventName}</h1>
-            <span
-              className="rounded-full px-2.5 py-0.5 text-xs font-medium border"
-              style={{ 
-                backgroundColor: template.accentSoft, 
-                color: template.accent,
-                borderColor: `${template.accent}40`
-              }}
-            >
-              {template.name}
-            </span>
-          </div>
-          <p className="text-xs text-muted-foreground">Event ID: <span className="font-mono">{detail.eventId}</span></p>
+        <div className="staff-panel flex items-center gap-3 px-3 py-3 sm:px-4">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-primary"><UsersRound className="size-4" aria-hidden="true" /></span>
+          <div><dt className="text-xs font-semibold text-muted-foreground">Recipient records</dt><dd className="text-lg font-extrabold tabular-nums">{detail.totalCount}</dd></div>
         </div>
-        <div className="flex min-w-48 flex-col gap-1.5">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span className="flex items-center gap-1">
-              <Users className="size-3.5" />
-              <CountUp value={detail.issuedCount} /> / {detail.totalCount} issued
-            </span>
-            <span className="font-medium text-foreground">
-              <CountUp value={progress} />%
-            </span>
-          </div>
-          <Progress value={progress} className="h-1.5" />
+        <div className="staff-panel flex min-w-0 items-center gap-3 px-3 py-3 sm:px-4">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-primary"><FileText className="size-4" aria-hidden="true" /></span>
+          <div className="min-w-0"><dt className="text-xs font-semibold text-muted-foreground">Template</dt><dd className="text-sm font-extrabold">{resolveTemplate(detail.templateId).name}</dd></div>
         </div>
-      </div>
-
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold text-foreground">Credentials ({detail.totalCount})</h2>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" render={<Link href={`/events/${encodeURIComponent(detail.eventId)}/template`} />}>Replace template</Button>
-          <Button variant="outline" size="sm" render={<Link href={`/certificates?eventId=${encodeURIComponent(detail.eventId)}`} />}>View in registry</Button>
+      </dl>}
+      <section aria-labelledby="event-certificates" className="staff-panel" aria-busy={loading}>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-5 sm:py-4">
+          <h2 id="event-certificates" className="text-lg font-extrabold tracking-tight">Certificates</h2>
+          {detail && <div className="flex flex-wrap gap-2">
+            <Link className={buttonVariants({ variant: "outline" })} href={`${base}/template`}>Replace template</Link>
+            <Link className={buttonVariants({ variant: "outline" })} href={`/certificates?eventId=${encodeURIComponent(id)}`}>Open in registry <ArrowUpRight data-icon="inline-end" /></Link>
+          </div>}
         </div>
-      </div>
-
-      {credentialList.length > 0 ? (
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Recipient</TableHead>
-                <TableHead>Email</TableHead>
-                <TableHead>Certificate #</TableHead>
-                <TableHead>Issued</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {credentialList.map((cert: CertificateSummary) => (
-                <TableRow key={cert.publicId}>
-                  <TableCell>
-                    <div className="flex items-center gap-2.5">
-                      <Avatar className="size-7">
-                        <AvatarFallback className="text-[11px] font-medium">
-                          {getInitials(cert.participantName)}
-                        </AvatarFallback>
-                      </Avatar>
-                      <span className="font-medium text-foreground">{cert.participantName}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground text-xs">{cert.participantEmail ?? "—"}</TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">{cert.certificateNumber}</TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    {cert.issuedAtUtc ? formatDate(cert.issuedAtUtc) : "—"}
-                  </TableCell>
-                  <TableCell>
-                    <Badge className={statusStyles[cert.status] ?? ""} variant="secondary">
-                      {cert.status === "Issued" && <ShieldCheck className="size-3" data-icon="inline-start" />}
-                      {cert.status === "Revoked" && <ShieldX className="size-3" data-icon="inline-start" />}
-                      {cert.status}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-1.5">
-                      {/* Download PDF */}
-                      {cert.status === "Issued" && (
-                        <a
-                          href={`/api/certificates/${cert.publicId}/download`}
-                          download
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                          title="Download cryptographically signed PDF"
-                        >
-                          <Download className="size-3.5" />
-                          <span className="hidden sm:inline">PDF</span>
-                        </a>
-                      )}
-
-                      {/* Verify on independent portal */}
-                      <a
-                        href={`/verify/${encodeURIComponent(cert.publicId)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                        title="Open public verification"
-                      >
-                        <ExternalLink className="size-3.5" />
-                        <span className="hidden sm:inline">Verify</span>
-                      </a>
-
-                      {/* Revoke */}
-                      {cert.status !== "Revoked" ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRevokingCert(cert)
-                            setRevocationReason("")
-                          }}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-destructive/80 transition-colors hover:bg-destructive/10 hover:text-destructive"
-                          title="Revoke certificate"
-                        >
-                          <ShieldX className="size-3.5" />
-                          <span className="hidden sm:inline">Revoke</span>
-                        </button>
-                      ) : (
-                        <span
-                          className="text-[11px] italic text-muted-foreground"
-                          title={cert.revocationReason || "Revoked"}
-                        >
-                          Revoked
-                        </span>
-                      )}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ) : (
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Send />
-            </EmptyMedia>
-            <EmptyTitle>No credentials issued yet</EmptyTitle>
-            <EmptyDescription>Issue your first batch of credentials for this event using manual entry or CSV upload.</EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button render={<Link href={`/events/${detail.eventId}/issue?template=${encodeURIComponent(detail.templateId)}&custom=${detail.templateId?.startsWith("custom-") ? "1" : "0"}&customKey=${encodeURIComponent(detail.templateId)}&name=${encodeURIComponent(detail.eventName)}`} />}>
-              <Send data-icon="inline-start" />
-              Issue credentials
-            </Button>
-          </EmptyContent>
-        </Empty>
-      )}
-
-      {/* Revocation Confirmation Dialog */}
-      {revokingCert && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex size-10 items-center justify-center rounded-full bg-destructive/10 text-destructive">
-                <AlertTriangle className="size-5" />
-              </div>
-              <button
-                type="button"
-                onClick={() => setRevokingCert(null)}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            <h3 className="mt-4 font-serif text-xl font-semibold text-foreground">
-              Revoke Certificate?
-            </h3>
-            <p className="mt-1.5 text-sm text-muted-foreground">
-              You are revoking the credential for <strong className="text-foreground">{revokingCert.participantName}</strong> ({revokingCert.certificateNumber}). The public verification portal will immediately flag this certificate as revoked.
-            </p>
-
-            <div className="mt-4">
-              <label htmlFor="modal-revocation-reason" className="block text-xs font-medium text-foreground mb-1.5">
-                Revocation Reason (Required for audit trail)
-              </label>
-              <textarea
-                id="modal-revocation-reason"
-                rows={3}
-                placeholder="e.g. Issued in error, failed requirements, or student requested replacement"
-                value={revocationReason}
-                onChange={(e) => setRevocationReason(e.target.value)}
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                autoFocus
-              />
-            </div>
-
-            <div className="mt-6 flex items-center justify-end gap-3">
-              <Button variant="outline" onClick={() => setRevokingCert(null)} disabled={isSubmittingRevocation}>
-                Cancel
-              </Button>
-              <Button
-                variant="destructive"
-                onClick={handleConfirmRevocation}
-                disabled={isSubmittingRevocation || !revocationReason.trim()}
-              >
-                {isSubmittingRevocation ? (
-                  <>
-                    <Loader2 className="size-4 animate-spin" />
-                    Revoking…
-                  </>
-                ) : (
-                  "Confirm Revocation"
-                )}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+        {loading ? (
+          <div role="status" className="flex min-h-44 items-center justify-center gap-2 border-t border-border text-sm font-semibold text-muted-foreground"><LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Loading event…</div>
+        ) : status === "missing" || status === "error" ? (
+          <div role="alert" className="border-t border-border"><WorkspaceState icon={<CalendarDays />} title={status === "missing" ? "Event not found" : "Couldn’t load this event"}>
+            {status === "error" && <Button variant="outline" onClick={reload}>Try again</Button>}
+          </WorkspaceState></div>
+        ) : detail?.certificates.length ? (
+          <>
+            <CertificateList items={detail.certificates} onRevoke={reload} />
+            <CertificatePagination page={page} size={pageSize} count={detail.totalCount} visible={detail.certificates.length} onPage={setPage} />
+          </>
+        ) : (
+          <WorkspaceState className="border-t border-border" icon={<Award />} title="No certificates issued" description="Add recipients to this event to create their signed certificates.">{issue}</WorkspaceState>
+        )}
+      </section>
     </AppShell>
   )
 }

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { Plus, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -11,82 +11,41 @@ interface Recipient {
   email: string
 }
 
-let idCounter = 0
-function makeId() {
-  idCounter += 1
-  return `recipient-${idCounter}`
-}
+const validAddress = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-export function ManualRecipients({
-  onChange,
-}: {
-  onChange?: (valid: boolean, recipients: Recipient[]) => void
-}) {
-  const [recipients, setRecipients] = useState<Recipient[]>([
-    { id: makeId(), name: "", email: "" },
-  ])
-
-  const hasCompleteRow = recipients.some((r) => r.name.trim() && /.+@.+\..+/.test(r.email.trim()))
+export function ManualRecipients({ onChange }: { onChange: (valid: boolean, recipients: Recipient[]) => void }) {
+  const group = useId()
+  const [recipients, setRecipients] = useState<Recipient[]>([{ id: `${group}-first`, name: "", email: "" }])
 
   useEffect(() => {
-    onChange?.(hasCompleteRow, recipients)
-  }, [hasCompleteRow, recipients, onChange])
+    const filled = recipients.filter(({ name, email }) => name.trim() || email.trim())
+    const valid = filled.length > 0 && filled.every(({ name, email }) => name.trim() && (!email.trim() || validAddress.test(email.trim())))
+    onChange(valid, filled)
+  }, [onChange, recipients])
 
-  function updateRecipient(id: string, key: "name" | "email", value: string) {
-    setRecipients((prev) => prev.map((r) => (r.id === id ? { ...r, [key]: value } : r)))
+  function update(id: string, field: "name" | "email", value: string) {
+    setRecipients((rows) => rows.map((row) => row.id === id ? { ...row, [field]: value } : row))
   }
 
-  function addRow() {
-    setRecipients((prev) => [...prev, { id: makeId(), name: "", email: "" }])
-  }
-
-  function removeRow(id: string) {
-    setRecipients((prev) => (prev.length > 1 ? prev.filter((r) => r.id !== id) : prev))
-  }
-
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="rounded-xl border border-border">
-        <div className="grid grid-cols-[1fr_1fr_auto] gap-3 border-b border-border bg-muted/40 px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          <span>Name</span>
-          <span>Email</span>
-          <span className="sr-only">Remove</span>
+  return <div>
+    <div className="divide-y divide-border">
+      {recipients.map((recipient, index) => (
+        <div key={recipient.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-x-2 gap-y-3 py-3 first:pt-0 min-[560px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+          <label className="col-span-2 min-w-0 text-xs font-bold text-foreground min-[560px]:col-span-1">
+            Name <span className="sr-only">for recipient {index + 1}</span>
+            <Input autoComplete="off" maxLength={200} className="mt-1 bg-card" placeholder="e.g. Alex Morgan" value={recipient.name} onChange={(event) => update(recipient.id, "name", event.target.value)} />
+          </label>
+          <label className="min-w-0 text-xs font-bold text-foreground">
+            Email <span className="font-medium text-muted-foreground">(optional)</span><span className="sr-only"> for recipient {index + 1}</span>
+            <Input type="email" autoComplete="off" maxLength={254} className="mt-1 bg-card" placeholder="name@example.org" value={recipient.email} onChange={(event) => update(recipient.id, "email", event.target.value)} />
+          </label>
+          <Button type="button" variant="outline" size="icon" disabled={recipients.length === 1} onClick={() => setRecipients((rows) => rows.filter((row) => row.id !== recipient.id))}
+            aria-label={`Remove recipient ${index + 1}`} className="size-11 px-0"><Trash2 /></Button>
         </div>
-        <div className="flex flex-col divide-y divide-border">
-          {recipients.map((recipient, index) => (
-            <div key={recipient.id} className="grid grid-cols-[1fr_1fr_auto] items-center gap-3 px-4 py-2.5">
-              <Input
-                name="recipient-name"
-                placeholder="Jordan Ellery"
-                value={recipient.name}
-                onChange={(e) => updateRecipient(recipient.id, "name", e.target.value)}
-                aria-label={`Recipient ${index + 1} name`}
-              />
-              <Input
-                name="recipient-email"
-                type="email"
-                placeholder="jordan@example.com"
-                value={recipient.email}
-                onChange={(e) => updateRecipient(recipient.id, "email", e.target.value)}
-                aria-label={`Recipient ${index + 1} email`}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => removeRow(recipient.id)}
-                aria-label="Remove recipient"
-              >
-                <Trash2 />
-              </Button>
-            </div>
-          ))}
-        </div>
-      </div>
-      <Button type="button" variant="outline" size="sm" onClick={addRow} className="self-start">
-        <Plus data-icon="inline-start" />
-        Add recipient
-      </Button>
+      ))}
     </div>
-  )
+    <Button type="button" variant="outline" onClick={() => setRecipients((rows) => [...rows, { id: crypto.randomUUID(), name: "", email: "" }])}>
+      <Plus data-icon="inline-start" /> Add recipient
+    </Button>
+  </div>
 }

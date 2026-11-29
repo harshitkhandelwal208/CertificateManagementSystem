@@ -3,7 +3,6 @@
 import { useCallback, useRef, useState } from "react"
 import { FileSpreadsheet, CheckCircle2, TriangleAlert, X } from "lucide-react"
 import { toast } from "sonner"
-import Folder from "@/components/effects/folder"
 import { Button } from "@/components/ui/button"
 
 export interface ParsedRecipient {
@@ -86,6 +85,7 @@ export function CsvDropzone({ onFileAccepted, onReset }: CsvDropzoneProps) {
 
   const processFile = useCallback(
     (file: File) => {
+      onReset?.()
       if (!file.name.toLowerCase().endsWith(".csv")) {
         setSummary({
           fileName: file.name,
@@ -137,7 +137,7 @@ export function CsvDropzone({ onFileAccepted, onReset }: CsvDropzoneProps) {
 
       reader.readAsText(file)
     },
-    [onFileAccepted]
+    [onFileAccepted, onReset]
   )
 
   function handleDrop(e: React.DragEvent<HTMLDivElement>) {
@@ -156,7 +156,7 @@ export function CsvDropzone({ onFileAccepted, onReset }: CsvDropzoneProps) {
   if (summary) {
     return (
       <div
-        className={`flex items-start gap-3 rounded-xl border p-4 shadow-sm transition-colors ${
+        className={`flex items-start gap-3 rounded-xl border p-3 transition-colors sm:p-4 ${
           summary.error ? "border-destructive/40 bg-destructive/10" : "border-success/40 bg-success/10"
         }`}
       >
@@ -173,7 +173,7 @@ export function CsvDropzone({ onFileAccepted, onReset }: CsvDropzoneProps) {
             {summary.error ?? (
               <span>
                 <strong className="text-foreground">{summary.rowCount}</strong> recipients parsed.
-                {summary.sampleNames.length > 0 && ` Samples: ${summary.sampleNames.join(", ")}...`}
+                {summary.sampleNames.length > 0 && ` Preview: ${summary.sampleNames.join(", ")}.`}
               </span>
             )}
           </p>
@@ -202,20 +202,14 @@ export function CsvDropzone({ onFileAccepted, onReset }: CsvDropzoneProps) {
       }}
       role="button"
       tabIndex={0}
-      className={`flex cursor-pointer flex-col items-center justify-center gap-4 rounded-xl border-2 border-dashed p-10 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-        dragActive ? "border-primary bg-primary/5" : "border-border bg-muted/40 hover:border-primary/40"
+      className={`flex cursor-pointer flex-col items-center justify-center gap-3 rounded-xl border border-dashed px-4 py-7 sm:py-10 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+        dragActive ? "border-primary bg-primary/5" : "border-primary/30 bg-accent/35 hover:border-primary/60"
       }`}
     >
-      <div className="pointer-events-none flex h-24 items-center justify-center">
-        <Folder color="#a8461f" size={0.9} open={dragActive} items={[<FileSpreadsheet key="f" className="size-4 text-success" />]} />
-      </div>
+      <span className="grid size-12 place-items-center rounded-xl bg-accent text-primary"><FileSpreadsheet className="size-5" aria-hidden="true" /></span>
       <div>
-        <p className="text-sm font-medium text-foreground">
-          Drop your <span className="text-primary underline underline-offset-2">CSV</span> file here
-        </p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          or click to select &mdash; first row requires a <strong>Name</strong> column (Email optional)
-        </p>
+        <p className="text-sm font-extrabold">Choose a CSV file</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Drop a file or browse. Include a Name column. Email is optional.</p>
       </div>
       <input
         ref={inputRef}

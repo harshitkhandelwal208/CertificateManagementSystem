@@ -35,14 +35,21 @@ export async function saveCustomTemplate(key: string, file: File) {
 }
 
 export async function getCustomTemplate(key: string): Promise<StoredTemplate | null> {
-  const database = await openDatabase()
-  const template = await new Promise<StoredTemplate | null>((resolve, reject) => {
-    const request = database.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(key)
-    request.onsuccess = () => resolve((request.result as StoredTemplate | undefined) ?? null)
-    request.onerror = () => reject(request.error ?? new Error("Could not read PDF template"))
-  })
-  database.close()
-  if (template) return template
+  try {
+    const database = await openDatabase()
+    try {
+      const template = await new Promise<StoredTemplate | null>((resolve, reject) => {
+        const request = database.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(key)
+        request.onsuccess = () => resolve((request.result as StoredTemplate | undefined) ?? null)
+        request.onerror = () => reject(request.error ?? new Error("Could not read PDF template"))
+      })
+      if (template) return template
+    } finally {
+      database.close()
+    }
+  } catch {
+    // The server also stores the template.
+  }
   const response = await fetch(`/api/templates/download?templateKey=${encodeURIComponent(key)}`)
   if (response.status === 404) return null
   if (!response.ok) throw new Error('Could not fetch the certificate template')

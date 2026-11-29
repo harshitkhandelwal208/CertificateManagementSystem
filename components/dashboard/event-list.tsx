@@ -15,9 +15,9 @@ export function EventList({ events }: { events: EventSummary[] | null }) {
   const filtered = events?.filter((event) => event.eventName.toLowerCase().includes(query))
 
   return (
-    <section aria-labelledby="events-title" className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
+    <section aria-labelledby="events-title" className="staff-panel min-w-0 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
-        <h2 id="events-title" className="text-lg font-bold tracking-tight">Events</h2>
+        <h2 id="events-title" className="text-lg font-extrabold tracking-tight">Events</h2>
         {!!events?.length && (
           <div className="relative w-full sm:w-52">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -32,12 +32,12 @@ export function EventList({ events }: { events: EventSummary[] | null }) {
             const status = event.totalCount === 0 ? "Ready to issue" : complete ? "Complete" : "In progress"
             return (
               <li key={event.eventId}>
-                <Link href={`/events/${encodeURIComponent(event.eventId)}`} className="group flex min-w-0 items-center gap-2.5 px-4 py-3.5 transition-colors hover:bg-accent/50 focus-visible:bg-accent/50 sm:gap-3.5 sm:px-5">
+                <Link href={`/events/${encodeURIComponent(event.eventId)}`} className="group flex min-w-0 items-center gap-2 px-3 py-3.5 min-[360px]:px-4 transition-colors hover:bg-accent/50 focus-visible:bg-accent/50 sm:gap-3.5 sm:px-5">
                   <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground"><CalendarDays className="size-4" aria-hidden="true" /></span>
                   <span className="min-w-0 flex-1">
                     <span className="block break-words text-sm font-semibold group-hover:text-primary">{event.eventName}</span>
                     <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
-                      {event.templateId.startsWith("custom-") ? "Custom PDF" : resolveTemplate(event.templateId).name}
+                      {event.templateId.toLowerCase().startsWith("custom-") ? "Custom PDF" : resolveTemplate(event.templateId).name}
                       {event.earliestCreatedAt && ` · ${formatDate(event.earliestCreatedAt)}`}
                     </span>
                   </span>
