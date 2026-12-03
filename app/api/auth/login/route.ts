@@ -1,31 +1,40 @@
-import { createHash, timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
-import { createSession, throttleLogin } from '@/lib/server/session'
+import { createSession, matchesCredential, SESSION_COOKIE, SESSION_LIFETIME, throttleLogin } from '@/lib/server/session'
+import { apiError, readJsonObject } from '@/lib/server/http'
+import { denyCrossOrigin } from '@/lib/server/staff'
 
 export const dynamic = 'force-dynamic'
 
-function matches(a: string, b: string) {
-  return timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest())
-}
-
 export async function POST(request: Request) {
+  const denied = denyCrossOrigin(request)
+  if (denied) return denied
   try {
-    const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
-    const { email, password } = await request.json()
-    const account = typeof email === 'string' ? email.trim().toLowerCase() : 'invalid'
-    if (!await throttleLogin(`ip:${ip}`) || !await throttleLogin(`account:${account}`)) return NextResponse.json({ error: 'Too many sign-in attempts. Try again later.' }, { status: 429 })
-    const configuredEmail = process.env.ADMIN_EMAIL
+    const { email, password } = await readJsonObject(request, 8192)
+    if (typeof email !== 'string' || email.length > 254 || typeof password !== 'string' || password.length > 1024) {
+      return NextResponse.json({ error: 'Invalid email or password.' }, { status: 401 })
+    }
+    const configuredEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase()
     const configuredPassword = process.env.ADMIN_PASSWORD
-    if (!configuredEmail || !configuredPassword || configuredPassword.length < 12 || !process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
-      return NextResponse.json({ error: 'Administrator login is not configured.' }, { status: 503 })
+    if (!configuredEmail || !configuredPassword || configuredPassword.length < 12 || (process.env.SESSION_SECRET?.length ?? 0) < 32) {
+      return NextResponse.json({ error: 'Administrator login is unavailable.' }, { status: 503 })
     }
-    if (typeof email !== 'string' || typeof password !== 'string' || !matches(email.trim().toLowerCase(), configuredEmail.trim().toLowerCase()) || !matches(password, configuredPassword)) {
-      return NextResponse.json({ error: 'Invalid email or password' }, { status: 401 })
+    const ip = request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim().slice(0, 64) || 'unknown'
+    const accountMatches = matchesCredential(email.trim().toLowerCase(), configuredEmail)
+    if (!await throttleLogin(`ip:${ip}`) || (accountMatches && !await throttleLogin(`account:${configuredEmail}`))) {
+      return NextResponse.json({ error: 'Too many sign-in attempts. Try again later.' }, { status: 429, headers: { 'Retry-After': '900' } })
     }
-    const res = NextResponse.json({ accessToken: '', refreshToken: '', user: { id: 1, name: 'Administrator', email: configuredEmail, role: 'admin' } })
-    res.cookies.set('credentia-session', await createSession(), { path: '/', maxAge: 8 * 60 * 60, httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' })
-    return res
-  } catch {
-    return NextResponse.json({ error: 'Unable to sign in.' }, { status: 400 })
+    if (!accountMatches || !matchesCredential(password, configuredPassword)) {
+      return NextResponse.json({ error: 'Invalid email or password.' }, { status: 401 })
+    }
+    const response = NextResponse.json(
+      { accessToken: '', refreshToken: '', user: { id: 1, name: 'Administrator', email: configuredEmail, role: 'admin' } },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    )
+    response.cookies.set(SESSION_COOKIE, await createSession(), {
+      path: '/', maxAge: SESSION_LIFETIME, httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax',
+    })
+    return response
+  } catch (error) {
+    return apiError(error)
   }
 }

@@ -1,15 +1,16 @@
+import { withStaff } from '@/lib/server/staff'
 import { NextResponse } from 'next/server'
 import { getEventSummaries } from '@/lib/server/certificates'
 import { transaction } from '@/lib/server/db'
-import { apiError, ApiError, stringField } from '@/lib/server/http'
+import { readJsonObject, apiError, ApiError, stringField } from '@/lib/server/http'
 import crypto from 'node:crypto'
 export const dynamic = 'force-dynamic'
-export async function GET() {
+export const GET = withStaff(async () => {
   try { return NextResponse.json(await getEventSummaries()) } catch (error) { return apiError(error) }
-}
-export async function POST(request: Request) {
+})
+export const POST = withStaff(async (request: Request) => {
   try {
-    const body = await request.json()
+    const body = await readJsonObject(request)
     const eventId = stringField(body.eventId, 'event ID', 100).toLowerCase()
     const eventName = stringField(body.eventName, 'event name')
     const templateId = stringField(body.templateId, 'template ID', 180)
@@ -27,4 +28,4 @@ export async function POST(request: Request) {
     })
     return NextResponse.json({ eventId, templateId: eventTemplateId }, { status: 201 })
   } catch (error) { return apiError(error) }
-}
+})

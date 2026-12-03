@@ -1,8 +1,9 @@
+import { withStaff } from '@/lib/server/staff'
 import { NextResponse } from "next/server"
 import fs from "node:fs/promises"
 import path from "node:path"
 
-export async function GET(request: Request) {
+export const GET = withStaff(async (request: Request) => {
   const bold = new URL(request.url).searchParams.get("weight") === "bold"
   const name = bold ? "timesbd.ttf" : "times.ttf"
   const configured = process.env[bold ? "CERTIFICATE_TIMES_BOLD" : "CERTIFICATE_TIMES_REGULAR"]
@@ -15,4 +16,4 @@ export async function GET(request: Request) {
     } catch {}
   }
   return NextResponse.json({ error: "Times New Roman font is not installed." }, { status: 404 })
-}
+})

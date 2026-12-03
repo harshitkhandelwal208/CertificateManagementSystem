@@ -1,13 +1,14 @@
+import { withStaff } from '@/lib/server/staff'
 import { apiError, pageNumber, stringField } from '@/lib/server/http';
 import { NextResponse } from 'next/server';
 import { getEventDetail } from '@/lib/server/certificates';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(
+export const GET = withStaff(async (
   request: Request,
   { params }: { params: Promise<{ eventId: string }> }
-) {
+) => {
   try {
     const { eventId } = await params;
     const { searchParams } = new URL(request.url);
@@ -23,4 +24,4 @@ export async function GET(
   } catch (error: any) {
     return apiError(error);
   }
-}
+})

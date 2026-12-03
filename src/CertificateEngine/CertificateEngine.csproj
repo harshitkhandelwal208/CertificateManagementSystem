@@ -8,6 +8,7 @@
     <PackageReference Include="Google.Apis.Sheets.v4" />
     <PackageReference Include="MailKit" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
     <PackageReference Include="Npgsql" />
     <PackageReference Include="PDFsharp" />
     <PackageReference Include="UglyToad.PdfPig" />

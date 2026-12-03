@@ -1,15 +1,16 @@
+import { withStaff } from '@/lib/server/staff'
 import { NextResponse } from 'next/server';
 import { issueBatchCertificates } from '@/lib/server/issuer';
 import { query } from '@/lib/server/db';
-import { cacheRuntimeFile } from '@/lib/server/files';
-import { apiError, ApiError, stringField } from '@/lib/server/http';
+import { runtimeFileExists } from '@/lib/server/files';
+import { readJsonObject, apiError, ApiError, stringField } from '@/lib/server/http';
 import { validateLayout } from '@/lib/server/validation';
 
 export const dynamic = 'force-dynamic';
 
-export async function POST(request: Request) {
+export const POST = withStaff(async (request: Request) => {
   try {
-    const body = await request.json();
+    const body = await readJsonObject(request, 512 * 1024);
     const { recipients, eventId, eventName, templateId, layout } = body;
 
     if (!Array.isArray(recipients) || recipients.length === 0) {
@@ -20,15 +21,18 @@ export async function POST(request: Request) {
     }
 
     if (recipients.length > 100) throw new ApiError('A batch can contain at most 100 recipients.');
-    if (!await cacheRuntimeFile(`templates/${templateId}.pdf`)) throw new ApiError('Certificate template not found.', 404);
-    await cacheRuntimeFile(`templates/${templateId}.json`);
-    for (const recipient of recipients) { if (!recipient || typeof recipient !== 'object') throw new ApiError('Invalid recipient.'); stringField(recipient.name || recipient.fullName, 'recipient name', 200); if (recipient.email) stringField(recipient.email, 'email', 254); }
+    if (!await runtimeFileExists(`templates/${templateId}.pdf`)) throw new ApiError('Certificate template not found.', 404);
+    const validRecipients = recipients.map((recipient: unknown) => {
+      if (!recipient || typeof recipient !== 'object' || Array.isArray(recipient)) throw new ApiError('Invalid recipient.');
+      const row = recipient as Record<string, unknown>;
+      return {
+        name: stringField(row.name || row.fullName, 'recipient name', 200),
+        email: stringField(row.email, 'email', 254, false) || undefined,
+        phone: stringField(row.phone, 'phone', 40, false) || undefined,
+      };
+    });
     const batchResult = await issueBatchCertificates({
-      recipients: recipients.map((r: any) => ({
-        name: r.name || r.fullName,
-        email: r.email,
-        phone: r.phone,
-      })),
+      recipients: validRecipients,
       eventId: eventId ? stringField(eventId, 'event ID', 100) : undefined,
       eventName: eventName ? stringField(eventName, 'event name', 200) : undefined,
       templateId,
@@ -53,4 +57,4 @@ export async function POST(request: Request) {
   } catch (error: any) {
     return apiError(error);
   }
-}
+})

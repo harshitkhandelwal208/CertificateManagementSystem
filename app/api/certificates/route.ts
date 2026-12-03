@@ -1,10 +1,11 @@
+import { withStaff } from '@/lib/server/staff'
 import { apiError, pageNumber, stringField } from '@/lib/server/http';
 import { NextResponse } from 'next/server';
 import { getCertificatesPaginated } from '@/lib/server/certificates';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: Request) {
+export const GET = withStaff(async (request: Request) => {
   try {
     const { searchParams } = new URL(request.url);
     const page = pageNumber(searchParams.get('page'), 1);
@@ -25,4 +26,4 @@ export async function GET(request: Request) {
   } catch (error: any) {
     return apiError(error);
   }
-}
+})

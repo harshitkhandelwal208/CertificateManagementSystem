@@ -58,6 +58,12 @@ Only after staging passes should the production database URL and release branch 
 
 ## 5. Release and recovery
 
+The release uses database-backed staff sessions. Staff with an existing browser session will sign in again after the first deployment of this version. Keep the configured session secret stable afterward. Rotate it when all sessions need to be invalidated.
+
+On a disposable local deployment with PostgreSQL and a test signer, run `node --test tests/security-smoke.test.mjs` with `SECURITY_SMOKE_URL`, `SECURITY_SMOKE_ORIGIN`, `SECURITY_SMOKE_EMAIL`, and `SECURITY_SMOKE_PASSWORD` set for that deployment. The test creates an event, signs and revokes a test certificate, and checks that logout invalidates the session. For a local container configured with a production-style HTTPS origin, set `SECURITY_SMOKE_URL` to the local HTTP URL and `SECURITY_SMOKE_ORIGIN` to the configured HTTPS origin.
+
+Before reopening the public service, confirm the signing bundle and password together using the existing trusted root, resume the Render service, and repeat the health and signed-issuance checks on its final HTTPS URL. Review historical repository copies of certificate artifacts and database snapshots with the NGO. Rotate any exposed secrets and coordinate historical data remediation with the repository owner.
+
 Commit the validated code and push the release branch to the GitHub repository connected to Render. Check the Render build and live health check, repeat a small issuance/verification smoke test, and record the deployed commit.
 
 Keep backups of the signing PFX, public root, and signing password in an approved secret store. Verify Neon restore procedures before storing production records. Keep old public roots and signing certificate chains available when rotating signing certificates so previously issued records can retain a valid trust path.

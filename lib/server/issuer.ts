@@ -118,29 +118,7 @@ export function issueSingleCertificate(params: SingleIssueParams): Promise<Singl
     })()
   }
 
-  return executeSingleCli(params)
-}
-
-function executeSingleCli(params: SingleIssueParams): Promise<SingleIssueResult> {
-  return new Promise((resolve, reject) => {
-    const dllPath = getDllPath()
-    if (!fs.existsSync(/*turbopackIgnore: true*/ dllPath)) {
-      return reject(new Error(`CertificateEngine binary not found at ${dllPath}`))
-    }
-    const cwd = getEngineCwd()
-    const payload = JSON.stringify(params)
-    execFile(getDotnetCommand(), [dllPath, "issue", payload], { cwd, env: { ...process.env } }, (err, stdout, stderr) => {
-      if (err) {
-        return reject(new Error(stderr || err.message))
-      }
-      try {
-        const parsed = JSON.parse(stdout.trim()) as SingleIssueResult
-        resolve(parsed)
-      } catch (parseError: any) {
-        reject(new Error(`Failed to parse CLI output: ${stdout}`))
-      }
-    })
-  })
+  return executeIssuer<SingleIssueResult>("issue", params)
 }
 
 export function issueBatchCertificates(params: BatchIssueParams): Promise<BatchIssueResult> {
@@ -180,27 +158,32 @@ export function issueBatchCertificates(params: BatchIssueParams): Promise<BatchI
     })()
   }
 
-  return executeBatchCli(params)
+  return executeIssuer<BatchIssueResult>("issue-batch", params)
 }
 
-function executeBatchCli(params: BatchIssueParams): Promise<BatchIssueResult> {
+function executeIssuer<T>(command: "issue" | "issue-batch", params: SingleIssueParams | BatchIssueParams): Promise<T> {
   return new Promise((resolve, reject) => {
     const dllPath = getDllPath()
     if (!fs.existsSync(/*turbopackIgnore: true*/ dllPath)) {
-      return reject(new Error(`CertificateEngine binary not found at ${dllPath}`))
+      reject(new Error("Certificate engine is unavailable"))
+      return
     }
-    const cwd = getEngineCwd()
-    const payload = JSON.stringify(params)
-    execFile(getDotnetCommand(), [dllPath, "issue-batch", payload], { cwd, env: { ...process.env } }, (err, stdout, stderr) => {
-      if (err) {
-        return reject(new Error(stderr || err.message))
+    const child = execFile(getDotnetCommand(), [dllPath, command], {
+      cwd: getEngineCwd(),
+      timeout: command === "issue" ? 60_000 : 300_000,
+    }, (error, stdout) => {
+      if (error) {
+        reject(new Error("Certificate engine did not complete"))
+        return
       }
       try {
-        const parsed = JSON.parse(stdout.trim()) as BatchIssueResult
-        resolve(parsed)
-      } catch (parseError: any) {
-        reject(new Error(`Failed to parse CLI output: ${stdout}`))
+        resolve(JSON.parse(stdout.trim()) as T)
+      } catch {
+        reject(new Error("Could not read certificate engine output"))
       }
     })
+    // Recipient details are passed on stdin, not in process arguments.
+    child.stdin?.once("error", () => {})
+    child.stdin?.end(JSON.stringify(params))
   })
 }

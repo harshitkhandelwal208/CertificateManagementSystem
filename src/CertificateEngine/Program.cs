@@ -211,7 +211,7 @@ if (args.Length > 0 && (args[0] == "issue" || args[0] == "issue-batch"))
                 {
                     recipientName = recipient.Name,
                     status = "Failed",
-                    error = ex.Message
+                    error = RecipientIssueError(ex)
                 });
             }
         }
@@ -225,6 +225,13 @@ if (args.Length > 0 && (args[0] == "issue" || args[0] == "issue-batch"))
         Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(response));
         return 0;
     }
+}
+
+string RecipientIssueError(Exception error)
+{
+    if (error is NameFitException) return error.Message;
+    Console.Error.WriteLine($"A certificate was not issued ({error.GetType().Name}).");
+    return "Could not issue this certificate.";
 }
 
 bool Authorized(HttpRequest request, IOptions<PlatformOptions> options) => request.Headers.TryGetValue("X-Api-Key", out var key) && key.Count == 1 && string.Equals(key[0], options.Value.InternalApiKey, StringComparison.Ordinal);
@@ -440,7 +447,7 @@ app.MapPost("/internal/issue/batch", async (BatchIssueRequest body, HttpRequest 
             {
                 success = false,
                 name = recipient.Name,
-                error = ex.Message
+                error = RecipientIssueError(ex)
             });
         }
     }

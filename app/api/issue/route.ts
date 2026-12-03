@@ -1,15 +1,16 @@
+import { withStaff } from '@/lib/server/staff'
 import { NextResponse } from 'next/server';
 import { issueSingleCertificate } from '@/lib/server/issuer';
 import { query } from '@/lib/server/db';
-import { cacheRuntimeFile } from '@/lib/server/files';
-import { apiError, ApiError, stringField } from '@/lib/server/http';
+import { runtimeFileExists } from '@/lib/server/files';
+import { readJsonObject, apiError, ApiError, stringField } from '@/lib/server/http';
 import { validateLayout } from '@/lib/server/validation';
 
 export const dynamic = 'force-dynamic';
 
-export async function POST(request: Request) {
+export const POST = withStaff(async (request: Request) => {
   try {
-    const body = await request.json();
+    const body = await readJsonObject(request);
     const { fullName, eventId, eventName, email, phone, templateId, layout } = body;
 
     if (!fullName || typeof fullName !== 'string' || !fullName.trim()) {
@@ -19,8 +20,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'An uploaded certificate template is required.' }, { status: 400 });
     }
 
-    if (!await cacheRuntimeFile(`templates/${templateId}.pdf`)) throw new ApiError('Certificate template not found.', 404);
-    await cacheRuntimeFile(`templates/${templateId}.json`);
+    if (!await runtimeFileExists(`templates/${templateId}.pdf`)) throw new ApiError('Certificate template not found.', 404);
     stringField(fullName, 'recipient name', 200);
     if (email) stringField(email, 'email', 254);
     const result = await issueSingleCertificate({
@@ -39,4 +39,4 @@ export async function POST(request: Request) {
   } catch (error: any) {
     return apiError(error);
   }
-}
+})

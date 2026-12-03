@@ -197,7 +197,7 @@ export function CustomPdfPreview({ storageKey, pdfUrl, fileName, onLayoutChange 
     setRenderStatus("loading")
     loadPdfJs().then(async (pdfjs) => {
       if (!active) return
-      const task = pdfjs.getDocument(pdfUrl)
+      const task = pdfjs.getDocument({ url: pdfUrl, enableXfa: false })
       dispose = () => { void task.destroy().catch(() => {}) }
       const pdf = await task.promise
       const page = await pdf.getPage(1)
@@ -213,7 +213,7 @@ export function CustomPdfPreview({ storageKey, pdfUrl, fileName, onLayoutChange 
       if (!context) throw new Error("Canvas is unavailable")
       const [templateObstacles] = await Promise.all([
         readTemplateObstacles(page, pdfjs, width, height),
-        page.render({ canvasContext: context, viewport }).promise,
+        page.render({ canvas, canvasContext: context, viewport }).promise,
       ])
       if (active) {
         setObstacles(templateObstacles)

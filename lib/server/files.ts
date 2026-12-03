@@ -1,5 +1,3 @@
-import fs from 'node:fs/promises'
-import path from 'node:path'
 import { query, transaction } from './db'
 
 function validPath(filePath: string) {
@@ -34,12 +32,7 @@ export async function replaceTemplateFiles(templateId: string, pdf: Uint8Array, 
     )
   })
 }
-// The database is authoritative; the local copy only supports the signing CLI.
-export async function cacheRuntimeFile(filePath: string): Promise<boolean> {
-  const bytes = await readRuntimeFile(filePath)
-  if (!bytes) return false
-  const target = path.join(process.env.DATA_DIR || path.resolve('data'), validPath(filePath))
-  await fs.mkdir(path.dirname(target), { recursive: true })
-  await fs.writeFile(target, bytes)
-  return true
+export async function runtimeFileExists(filePath: string): Promise<boolean> {
+  const [row] = await query('SELECT 1 FROM runtime_files WHERE path = $1', [validPath(filePath)])
+  return Boolean(row)
 }
