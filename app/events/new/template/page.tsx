@@ -18,6 +18,7 @@ export default function NewEventTemplatePage() {
   }, [router])
 
   return <AppShell>{draft ? (
-    <TemplateUploadStep storageKey={draft.templateKey} title="Upload a certificate template" backHref="/events/new" nextHref="/events/new/preview" steps={newEventSteps} current={2} />
-  ) : <WorkspaceHeading title="Upload a certificate template" />}</AppShell>
+    <TemplateUploadStep storageKey={draft.templateKey} title="Choose a certificate template" backHref="/events/new" nextHref="/events/new/preview" steps={newEventSteps} current={2}
+      offerCoastalCare={/coastal care 5|mega beach clean\s*up/i.test(draft.name)} />
+  ) : <WorkspaceHeading title="Choose a certificate template" />}</AppShell>
 }

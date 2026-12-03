@@ -10,6 +10,7 @@ interface CertificatePreviewProps {
   issueDate: string
   credentialId: string
   className?: string
+  nameColor?: string
 }
 
 export function CertificatePreview({
@@ -19,6 +20,7 @@ export function CertificatePreview({
   issueDate,
   credentialId,
   className,
+  nameColor,
 }: CertificatePreviewProps) {
   return (
     <div
@@ -51,7 +53,12 @@ export function CertificatePreview({
         <p className="mt-4 text-[10px] uppercase tracking-[0.2em] text-muted-foreground sm:mt-6 sm:text-xs">
           Presented to
         </p>
-        <p className="mt-1 font-serif text-2xl font-medium text-foreground sm:text-4xl">{recipientName}</p>
+        <p
+          className="mt-1 break-words font-serif text-2xl font-medium text-foreground sm:text-4xl"
+          style={nameColor ? { color: nameColor } : undefined}
+        >
+          {recipientName}
+        </p>
 
         <p className="mx-auto mt-3 max-w-md text-[11px] leading-relaxed text-muted-foreground sm:mt-4 sm:text-sm">
           In recognition of successful participation and demonstrated commitment throughout the program.

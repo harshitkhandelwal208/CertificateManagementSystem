@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowLeft, ArrowRight, ArrowUp,
   Bold, FileText, LoaderCircle, Minus, Plus, RotateCcw,
@@ -11,6 +11,8 @@ import { prepareTemplate } from "@/lib/prepare-template"
 import { AVAILABLE_FONTS, COLOR_PRESETS, DEFAULT_TEMPLATE_LAYOUT, LAYOUT_PRESETS, type TemplateLayoutConfig } from "@/lib/template-layout"
 import { cn } from "@/lib/utils"
 import { loadPdfJs } from "@/lib/pdfjs-loader"
+import { fitName, type Box } from "@/lib/name-fit"
+import { readTemplateObstacles } from "@/lib/template-obstacles"
 
 export function useCustomPdfTemplate(storageKey: string) {
   const [localTemplate, setLocalTemplate] = useState<{ blob: Blob; name: string } | null>(null)
@@ -35,27 +37,44 @@ export function useCustomPdfTemplate(storageKey: string) {
     return () => { if (url) URL.revokeObjectURL(url) }
   }, [localTemplate])
 
+  async function requireSuccess(response: Response) {
+    if (!response.ok) {
+      const data = await response.json().catch(() => null)
+      throw new Error(data?.error || "Could not upload the template.")
+    }
+  }
+
+  async function remember(pdfFile: File) {
+    try {
+      localStorage.removeItem(`certificate-layout:${storageKey}`)
+      await saveCustomTemplate(storageKey, pdfFile)
+    } catch {
+      // The server copy remains available when local browser storage is blocked.
+    }
+    setLocalTemplate({ blob: pdfFile, name: pdfFile.name })
+  }
+
   async function saveFile(file: File) {
     const prepared = await prepareTemplate(new Uint8Array(await file.arrayBuffer()), file.name)
     const formData = new FormData()
     formData.append("file", file, file.name)
     formData.append("templateKey", storageKey)
     const response = await fetch("/api/templates/upload", { method: "POST", body: formData })
-    if (!response.ok) {
-      const data = await response.json().catch(() => null)
-      throw new Error(data?.error || "Could not upload the template.")
-    }
-    const pdfFile = new File([new Uint8Array(prepared)], file.name, { type: "application/pdf" })
-    try {
-      await saveCustomTemplate(storageKey, pdfFile)
-      localStorage.removeItem(`certificate-layout:${storageKey}`)
-    } catch {
-      // The server copy remains available when local browser storage is blocked.
-    }
-    setLocalTemplate({ blob: pdfFile, name: file.name })
+    await requireSuccess(response)
+    await remember(new File([new Uint8Array(prepared)], file.name, { type: "application/pdf" }))
   }
 
-  return { pdfUrl, fileName: localTemplate?.name, loading, saveFile }
+  async function useCoastalCare() {
+    const response = await fetch("/api/templates/coastal-care", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ templateKey: storageKey }),
+    })
+    await requireSuccess(response)
+    await remember(new File([await response.blob()], "Coastal Care 5.0.pdf", { type: "application/pdf" }))
+  }
+
+  return { pdfUrl, fileName: localTemplate?.name, loading, saveFile, useCoastalCare }
 }
 
 const alignmentOptions = [
@@ -92,6 +111,41 @@ export function CustomPdfPreview({ storageKey, pdfUrl, fileName, onLayoutChange 
   const [renderStatus, setRenderStatus] = useState<"loading" | "ready" | "error">("loading")
   const [fontStatus, setFontStatus] = useState<"checking" | "ready" | "unavailable">("ready")
   const [dragging, setDragging] = useState(false)
+  const [obstacles, setObstacles] = useState<Box[]>([])
+  const [sampleName, setSampleName] = useState("")
+  const [fontVersion, setFontVersion] = useState(0)
+  const displayedName = sampleName.trim() || "Alex Morgan"
+  const fontFamily = layout.fontFamily === "Times New Roman"
+    ? '"Certificate Times New Roman", "Times New Roman", serif'
+    : `"${layout.fontFamily}", ${AVAILABLE_FONTS.find((font) => font.id === layout.fontFamily)?.style ?? "sans-serif"}`
+
+  useEffect(() => {
+    let active = true
+    document.fonts.load(`${layout.fontWeight} 20px ${fontFamily}`)
+      .then(() => { if (active) setFontVersion((value) => value + 1) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [fontFamily, layout.fontWeight])
+
+  const fit = useMemo(() => {
+    void fontVersion
+    if (renderStatus !== "ready") return null
+    const context = document.createElement("canvas").getContext("2d")
+    if (!context) return null
+    return fitName({
+      text: displayedName,
+      maxFontPt: layout.fontSize,
+      anchorX: dimensions.width * layout.xPercent / 100,
+      anchorY: dimensions.height * layout.yPercent / 100,
+      align: layout.textAlign,
+      pageWidth: dimensions.width,
+      pageHeight: dimensions.height,
+      obstacles,
+    }, (text, size) => {
+      context.font = `${layout.fontWeight} ${size}px ${fontFamily}`
+      return context.measureText(text).width
+    })
+  }, [dimensions, displayedName, fontFamily, fontVersion, layout, obstacles, renderStatus])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -126,8 +180,8 @@ export function CustomPdfPreview({ storageKey, pdfUrl, fileName, onLayoutChange 
   }, [layout.fontFamily, layout.fontWeight])
 
   useEffect(() => {
-    onLayoutChange(layoutLoaded && renderStatus === "ready" && fontStatus === "ready" ? layout : null)
-  }, [layoutLoaded, renderStatus, fontStatus, layout, onLayoutChange])
+    onLayoutChange(layoutLoaded && fit && fontStatus === "ready" ? layout : null)
+  }, [layoutLoaded, fit, fontStatus, layout, onLayoutChange])
 
   useEffect(() => {
     const stage = stageRef.current
@@ -157,8 +211,14 @@ export function CustomPdfPreview({ storageKey, pdfUrl, fileName, onLayoutChange 
       canvas.height = viewport.height
       const context = canvas.getContext("2d")
       if (!context) throw new Error("Canvas is unavailable")
-      await page.render({ canvasContext: context, viewport }).promise
-      if (active) setRenderStatus("ready")
+      const [templateObstacles] = await Promise.all([
+        readTemplateObstacles(page, pdfjs, width, height),
+        page.render({ canvasContext: context, viewport }).promise,
+      ])
+      if (active) {
+        setObstacles(templateObstacles)
+        setRenderStatus("ready")
+      }
     }).catch(() => { if (active) setRenderStatus("error") })
 
     return () => { active = false; dispose?.() }
@@ -214,9 +274,9 @@ export function CustomPdfPreview({ storageKey, pdfUrl, fileName, onLayoutChange 
             <span data-preview-name className="absolute touch-none cursor-grab rounded px-0.5 whitespace-nowrap select-none hover:outline-1 hover:outline-primary/60 active:cursor-grabbing"
               style={{
                 left: `${layout.xPercent}%`, top: `${layout.yPercent}%`, transform: `translate(${anchor}%, -50%)`,
-                fontFamily: layout.fontFamily === "Times New Roman" ? '"Certificate Times New Roman", "Times New Roman", serif' : layout.fontFamily,
-                fontSize: `${layout.fontSize * canvasScale}px`, fontWeight: layout.fontWeight, color: layout.color,
-              }}>Alex Morgan</span>
+                fontFamily, fontSize: `${(fit?.fontPt ?? 10) * canvasScale}px`, fontWeight: layout.fontWeight, color: layout.color,
+                outline: fit ? undefined : "2px solid var(--destructive)",
+              }}>{displayedName}</span>
             <div aria-hidden="true" className="pointer-events-none absolute bg-white" style={{
               left: `${(dimensions.width - 119) * canvasScale}px`, top: `${(dimensions.height - 119) * canvasScale}px`,
               width: `${Math.max(0, Math.min(75, dimensions.height - 130) + 8) * canvasScale}px`, padding: `${4 * canvasScale}px`,
@@ -224,11 +284,17 @@ export function CustomPdfPreview({ storageKey, pdfUrl, fileName, onLayoutChange 
           </>}
         </div>
       </div>
-      <p className="border-t border-border px-4 py-3 text-xs leading-relaxed text-muted-foreground sm:px-5">Tap the certificate or drag the sample name to move it. Use the arrows for small adjustments.</p>
+      <p className="border-t border-border px-4 py-3 text-sm leading-relaxed text-muted-foreground sm:px-5">Tap the certificate or drag the sample name to move it. Use the arrows for small adjustments.</p>
+      {layoutLoaded && renderStatus === "ready" && !fit && <p role="alert" className="px-4 pb-3 text-sm text-destructive">Move the name to open space or choose a shorter sample name.</p>}
     </section>
     <fieldset disabled={!layoutLoaded} className="staff-editor-tools staff-panel p-4">
       <h2 className="text-sm font-extrabold">Name placement</h2>
       <div className="mt-3 grid min-w-0 grid-cols-1 gap-3 min-[440px]:grid-cols-2">
+        <label className="staff-editor-field min-w-0 text-sm font-bold">
+          Sample name
+          <input type="text" maxLength={200} value={sampleName} placeholder="Alex Morgan" onChange={(event) => setSampleName(event.target.value)}
+            className="mt-1 block min-h-10 w-full rounded-md border border-input bg-card px-2 text-base font-medium" />
+        </label>
         <label className="staff-editor-field min-w-0 text-xs font-bold">
           Font
           <select aria-label="Font family" className="mt-1 block min-h-10 w-full rounded-md border border-input bg-card px-2 text-base font-medium sm:text-xs"

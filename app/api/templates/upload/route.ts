@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { writeRuntimeFile } from "@/lib/server/files"
+import { replaceTemplateFiles } from "@/lib/server/files"
 import { apiError, stringField } from "@/lib/server/http"
 
 import { normalizeTemplateId } from "@/lib/template-layout"
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
     catch { return NextResponse.json({ error: "Upload a valid PDF, PNG, JPG, or JPEG file." }, { status: 400 }) }
 
     const templateId = normalizeTemplateId(stringField(key, 'template key', 180))
-    await writeRuntimeFile(`templates/${templateId}.pdf`, bytes)
+    await replaceTemplateFiles(templateId, bytes)
 
     return NextResponse.json({ templateId, fileName: file.name })
   } catch (error) {

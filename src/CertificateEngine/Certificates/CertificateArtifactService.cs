@@ -61,13 +61,13 @@ public sealed class CertificateArtifactService : IDisposable
         _ = resolver.GetFont(face.FaceName) ?? throw new InvalidOperationException($"Font '{family}' is unavailable.");
     }
 
-    public async Task<(string ArtifactPath, string Sha256, string SignerThumbprint)> CreateAsync(CertificateRecord certificate, TemplateLayoutDto? explicitLayout, CancellationToken cancellationToken)
+    public async Task<(string ArtifactPath, string Sha256, string SignerThumbprint)> CreateAsync(CertificateRecord certificate, TemplateLayoutDto? explicitLayout, CancellationToken cancellationToken, string? nameColor = null)
     {
         ValidateTemplate(certificate.TemplateId, explicitLayout);
         var relative = Path.Combine("certificates", $"{certificate.PublicId}.pdf");
         var fullPath = Path.Combine(_database.DataDirectory, relative);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-        var bytes = Render(certificate, explicitLayout);
+        var bytes = Render(certificate, explicitLayout, nameColor);
         await File.WriteAllBytesAsync(fullPath, bytes, cancellationToken);
         await _database.StoreFileAsync(relative, bytes, cancellationToken);
         var hash = Convert.ToHexString(SHA256.HashData(bytes));
@@ -110,7 +110,9 @@ public sealed class CertificateArtifactService : IDisposable
         return chain.Build(signer);
     }
 
-    private byte[] Render(CertificateRecord certificate, TemplateLayoutDto? explicitLayout = null)
+    private const string DefaultNameColor = "#483D8B";
+
+    private byte[] Render(CertificateRecord certificate, TemplateLayoutDto? explicitLayout = null, string? nameColor = null)
     {
         EnsureFontResolver();
         var customTemplatePath = ResolveCustomTemplatePath(certificate.TemplateId);
@@ -132,7 +134,13 @@ public sealed class CertificateArtifactService : IDisposable
             gfx.DrawString(_platform.OrganizationName, new XFont("Noto Sans", 26, XFontStyleEx.Bold), XBrushes.DarkSlateBlue, new XRect(45, 60, width - 90, 40), XStringFormats.TopCenter);
             gfx.DrawString("CERTIFICATE OF COMPLETION", new XFont("Noto Sans", 20, XFontStyleEx.Bold), XBrushes.Black, new XRect(45, 120, width - 90, 35), XStringFormats.TopCenter);
             gfx.DrawString("This is proudly presented to", new XFont("Noto Sans", 13), XBrushes.Black, new XRect(45, 180, width - 90, 25), XStringFormats.TopCenter);
-            gfx.DrawString(certificate.ParticipantName, new XFont("Noto Sans", 30, XFontStyleEx.Bold), XBrushes.DarkSlateBlue, new XRect(45, 215, width - 90, 42), XStringFormats.TopCenter);
+            // The name slot is 42pt tall and spans the page minus 45pt margins; the font shrinks to fit it.
+            var defaultName = NameFitter.Fit(
+                new NameFitRequest(certificate.ParticipantName, "Noto Sans", Bold: true, MaxFontSize: 30, MinFontSize: 12,
+                    AnchorX: width / 2, AnchorY: 236, NameAlignment.Center,
+                    Bounds: new XRect(45, 0, width - 90, height), Obstacles: Array.Empty<XRect>(), MaxLineHeight: 42),
+                MeasureWith(gfx));
+            gfx.DrawString(certificate.ParticipantName, defaultName.Font, ParseHexColor(nameColor ?? DefaultNameColor), defaultName.Box, defaultName.Format);
             gfx.DrawString($"for successfully participating in {certificate.EventName}", new XFont("Noto Sans", 13), XBrushes.Black, new XRect(45, 280, width - 90, 25), XStringFormats.TopCenter);
             gfx.DrawString($"Certificate No. {certificate.CertificateNumber}    Issued {DateTimeOffset.UtcNow:yyyy-MM-dd}", new XFont("Noto Sans", 9), XBrushes.DimGray, new XRect(45, 350, width - 150, 18), XStringFormats.TopCenter);
         }
@@ -156,32 +164,34 @@ public sealed class CertificateArtifactService : IDisposable
             }
             if (customLayout is not null)
             {
-                var fontSize = Math.Clamp(customLayout.FontSize, 12, 80);
-                var fontStyle = string.Equals(customLayout.FontWeight, "bold", StringComparison.OrdinalIgnoreCase)
-                    ? XFontStyleEx.Bold
-                    : XFontStyleEx.Regular;
-                var font = new XFont(customLayout.FontFamily, fontSize, fontStyle);
-                var brush = ParseHexColor(customLayout.Color);
-
-                var x = (customLayout.XPercent / 100.0) * width;
-                var y = (customLayout.YPercent / 100.0) * height;
-                var size = gfx.MeasureString(certificate.ParticipantName, font);
-                var left = string.Equals(customLayout.TextAlign, "left", StringComparison.OrdinalIgnoreCase) ? x
-                    : string.Equals(customLayout.TextAlign, "right", StringComparison.OrdinalIgnoreCase) ? x - size.Width
-                    : x - size.Width / 2;
-                var nameRect = new XRect(left, y - size.Height / 2, size.Width, size.Height);
-                gfx.DrawString(certificate.ParticipantName, font, brush, nameRect, XStringFormats.CenterLeft);
+                var alignment = string.Equals(customLayout.TextAlign, "left", StringComparison.OrdinalIgnoreCase) ? NameAlignment.Left
+                    : string.Equals(customLayout.TextAlign, "right", StringComparison.OrdinalIgnoreCase) ? NameAlignment.Right
+                    : NameAlignment.Center;
+                var fit = NameFitter.Fit(
+                    new NameFitRequest(certificate.ParticipantName, customLayout.FontFamily,
+                        Bold: string.Equals(customLayout.FontWeight, "bold", StringComparison.OrdinalIgnoreCase),
+                        MaxFontSize: Math.Clamp(customLayout.FontSize, 12, 80), MinFontSize: MinNameFontSize,
+                        AnchorX: (customLayout.XPercent / 100.0) * width, AnchorY: (customLayout.YPercent / 100.0) * height,
+                        alignment, PageBounds(width, height), TemplateObstacles(customTemplatePath, width, height, null)),
+                    MeasureWith(gfx));
+                gfx.DrawString(certificate.ParticipantName, fit.Font, ParseHexColor(customLayout.Color), fit.Box, fit.Format);
             }
             else
             {
                 var namePlacement = FindNamePlaceholder(customTemplatePath, height);
-                var nameRect = namePlacement?.Bounds ?? new XRect(width * 0.1, height * 0.38, width * 0.8, 50);
-                var nameFontSize = namePlacement?.FontSize ?? 26;
+                var obstacles = TemplateObstacles(customTemplatePath, width, height, namePlacement?.Bounds);
+                var anchorX = namePlacement is null ? width / 2 : namePlacement.Bounds.Left + (namePlacement.Bounds.Width / 2);
+                var anchorY = namePlacement is null ? height * 0.38 + 25 : namePlacement.Bounds.Top + (namePlacement.Bounds.Height / 2);
                 if (namePlacement is not null)
                 {
                     gfx.DrawRectangle(XBrushes.White, namePlacement.Bounds);
                 }
-                gfx.DrawString(certificate.ParticipantName, new XFont("Noto Sans", nameFontSize, XFontStyleEx.Bold), XBrushes.Black, nameRect, XStringFormats.TopCenter);
+                var fit = NameFitter.Fit(
+                    new NameFitRequest(certificate.ParticipantName, "Noto Sans", Bold: true,
+                        MaxFontSize: namePlacement?.FontSize ?? 26, MinFontSize: MinNameFontSize,
+                        AnchorX: anchorX, AnchorY: anchorY, NameAlignment.Center, PageBounds(width, height), obstacles),
+                    MeasureWith(gfx));
+                gfx.DrawString(certificate.ParticipantName, fit.Font, XBrushes.Black, fit.Box, fit.Format);
             }
         }
         var verify = new Uri(new Uri(_platform.PublicBaseUrl.TrimEnd('/') + "/"), "verify/" + certificate.PublicId).ToString();
@@ -290,6 +300,58 @@ public sealed class CertificateArtifactService : IDisposable
         string FontWeight,
         string Color,
         string TextAlign);
+
+    /// <summary>Smallest font the recipient name may shrink to before issuance fails instead of overlapping.</summary>
+    private const double MinNameFontSize = 10;
+
+    /// <summary>Images covering at least this share of the page are treated as background, not content.</summary>
+    private const double BackgroundImageAreaRatio = 0.5;
+
+    private static XRect PageBounds(double width, double height) => new(24, 24, width - 48, height - 48);
+
+    /// <summary>Area that the verification QR code and its caption occupy on every certificate.</summary>
+    private static XRect QrZone(double width, double height) => new(width - 125, height - 125, 125, 125);
+
+    private static Func<string, XFont, double> MeasureWith(XGraphics gfx) => (text, font) => gfx.MeasureString(text, font).Width;
+
+    /// <summary>
+    /// Collects the template's text words and images (as top-left rectangles) plus the QR zone, so the
+    /// recipient name is never placed on top of them. <paramref name="exclude"/> removes a placeholder
+    /// that is being replaced by the name.
+    /// </summary>
+    private static List<XRect> TemplateObstacles(string? templatePath, double width, double height, XRect? exclude)
+    {
+        var obstacles = new List<XRect> { QrZone(width, height) };
+        if (templatePath is null) return obstacles;
+
+        try
+        {
+            using var document = PdfTextDocument.Open(templatePath);
+            var page = document.GetPage(1);
+            foreach (var word in page.GetWords()) AddObstacle(word.BoundingBox);
+            foreach (var image in page.GetImages())
+            {
+                // Full-page background art would block every position, so only images covering less than
+                // half the page count as content. The preview applies the same rule.
+                if (image.Bounds.Width * image.Bounds.Height >= BackgroundImageAreaRatio * width * height) continue;
+                AddObstacle(image.Bounds);
+            }
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"Could not read the template content to keep the name clear of it: {ex.Message}", ex);
+        }
+
+        return obstacles;
+
+        void AddObstacle(UglyToad.PdfPig.Core.PdfRectangle box)
+        {
+            var rect = new XRect(box.Left, height - box.Top, box.Width, box.Height);
+            if (rect.Width <= 0 || rect.Height <= 0) return;
+            if (exclude is { } placeholder && placeholder.Contains(new XPoint(rect.X + rect.Width / 2, rect.Y + rect.Height / 2))) return;
+            obstacles.Add(rect);
+        }
+    }
 
     private static NamePlacement? FindNamePlaceholder(string templatePath, double pageHeight)
     {

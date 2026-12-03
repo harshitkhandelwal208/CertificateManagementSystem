@@ -17,3 +17,5 @@ tests
 tools
 *.log
 secrets.env
+
+render.secrets.env

@@ -18,7 +18,8 @@ public sealed record DemoIssueRequest(
     string? Email = null,
     string? Phone = null,
     string? TemplateId = null,
-    TemplateLayoutDto? Layout = null);
+    TemplateLayoutDto? Layout = null,
+    string? NameColor = null);
 
 public sealed record BatchIssueRecipient(
     string Name,
@@ -30,7 +31,8 @@ public sealed record BatchIssueRequest(
     string? EventId = null,
     string? EventName = null,
     string? TemplateId = null,
-    TemplateLayoutDto? Layout = null);
+    TemplateLayoutDto? Layout = null,
+    string? NameColor = null);
 
 public sealed record LoginRequest(string Email, string Password);
 

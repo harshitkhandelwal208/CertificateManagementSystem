@@ -8,7 +8,6 @@ import { LinkedinIcon } from "@/components/linkedin-icon"
 
 interface CredentialActionsProps {
   publicId: string
-  participantName: string
   eventName: string
   issuedAt: string | null
 }
@@ -36,7 +35,6 @@ async function downloadCertificate(publicId: string) {
 
 export function CredentialActions({
   publicId,
-  participantName,
   eventName,
   issuedAt,
 }: CredentialActionsProps) {
@@ -62,7 +60,7 @@ export function CredentialActions({
   const linkedInUrl =
     "https://www.linkedin.com/profile/edit/?trk=certificate_add_url" +
     `&name=${encodeURIComponent(eventName)}` +
-    `&organizationName=${encodeURIComponent("Credentia")}` +
+    `&organizationName=${encodeURIComponent("Clinically Evolve Foundation")}` +
     `&issueYear=${issueDate.getFullYear()}` +
     `&issueMonth=${issueDate.getMonth() + 1}` +
     (verifyUrl ? `&certUrl=${encodeURIComponent(verifyUrl)}` : "")
@@ -70,15 +68,15 @@ export function CredentialActions({
   return (
     <>
       <Button
-        className="w-full justify-start h-10 px-3.5 bg-blue-600 hover:bg-blue-500 text-white font-medium text-sm shadow-sm transition-all"
+        className="w-full justify-start min-h-11 px-3.5 text-sm font-semibold"
         onClick={() => downloadCertificate(publicId)}
       >
-        <Download data-icon="inline-start" className="size-4 text-white" />
+        <Download data-icon="inline-start" className="size-4" />
         Download certificate
       </Button>
       <Button
         variant="outline"
-        className="w-full justify-start h-10 px-3.5 border-border/80 bg-neutral-900/60 hover:bg-neutral-800 text-neutral-100 hover:text-white font-medium text-sm transition-all"
+        className="w-full justify-start min-h-11 px-3.5 text-sm font-semibold"
         render={<a href={linkedInUrl} target="_blank" rel="noopener noreferrer" />}
       >
         <LinkedinIcon className="size-4 text-[#0a66c2]" data-icon="inline-start" />
@@ -86,15 +84,15 @@ export function CredentialActions({
       </Button>
       <Button
         variant="outline"
-        className="w-full justify-start h-10 px-3.5 border-border/80 bg-neutral-900/60 hover:bg-neutral-800 text-neutral-100 hover:text-white font-medium text-sm transition-all"
+        className="w-full justify-start min-h-11 px-3.5 text-sm font-semibold"
         onClick={copyLink}
       >
         {copied ? (
-          <Check data-icon="inline-start" className="size-4 text-emerald-400" />
+          <Check data-icon="inline-start" className="size-4 text-success" />
         ) : (
-          <Copy data-icon="inline-start" className="size-4 text-neutral-400" />
+          <Copy data-icon="inline-start" className="size-4 text-muted-foreground" />
         )}
-        <span className={copied ? "text-emerald-400 font-medium" : ""}>
+        <span className={copied ? "text-success font-medium" : ""}>
           {copied ? "Link Copied" : "Copy verification link"}
         </span>
       </Button>
