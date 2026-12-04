@@ -23,6 +23,8 @@ The signing certificate and public root certificate are supplied through Render 
 
 ## Deploy to Render with Neon
 
+The [live Certificate Management System](https://certificatemanagementsystem.onrender.com) is deployed from `codex/ngo-certificate-release`. Check the [live health endpoint](https://certificatemanagementsystem.onrender.com/api/health) for service status.
+
 Follow [the deployment plan](docs/deployment-plan.md) to create the Neon database, provision signing material, configure Render, and run the release smoke tests.
 
 The [Render Blueprint](render.yaml) defines one Docker web service. Next.js listens on Render's public port; the verification service listens on loopback. The signer runs on demand. A persistent Render disk is not required because runtime records and files live in PostgreSQL. Select a Render plan based on measured issuance workload; no fixed memory or throughput claim is made.

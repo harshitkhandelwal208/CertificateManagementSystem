@@ -74,6 +74,8 @@ If deployment fails, keep the previous healthy release serving while correcting 
 
 Actual provisioning requires an authenticated Neon account, an authenticated Render account connected to the repository, production signing material, and the administrator secret. These values are intentionally absent from source control. The deployment plan and files can be prepared without these credentials; live provisioning and verification require them.
 
-## Local validation completed
+## Release validation
 
-The .NET solution passed all 16 existing tests and a separate PostgreSQL integration test against a disposable PostgreSQL 16 container. The integration test created the schema and round-tripped a runtime file. The production Next.js build and full Render Docker image build passed. Local API smoke checks denied anonymous and forged-cookie access, accepted configured administrator login, and returned expected empty and validation responses from PostgreSQL. Live Neon connectivity, Render secrets, certificate issuance, verification across a restart, and Render health remain release gates.
+The initial release was validated at commit `eca295c`. The production build, .NET suite, and PostgreSQL integration test passed. The Docker deployment rehearsal used a disposable PostgreSQL 16 database and test signing keys to check staff access, template uploads, signed issuance, public verification, revocation, and logout.
+
+The [live Render health endpoint](https://certificatemanagementsystem.onrender.com/api/health) returned HTTP 200 with `{"status":"ok"}` on December 4, 2026. Repeat the release checks above after a runtime configuration or code change.
