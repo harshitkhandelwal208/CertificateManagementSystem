@@ -1,105 +1,57 @@
 "use client"
 
 import { useState } from "react"
-import { Loader2, Mail, Lock, ShieldAlert } from "lucide-react"
-import { toast } from "sonner"
+import Link from "next/link"
+import { ArrowRight, ArrowUpRight, Eye, EyeOff, LoaderCircle, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
-import { InputGroup, InputGroupInput, InputGroupAddon } from "@/components/ui/input-group"
+import { Input } from "@/components/ui/input"
 import { AuthShell } from "@/components/auth/auth-shell"
 import { login } from "@/lib/auth"
 
 export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false)
+  const [visible, setVisible] = useState(false)
+  const [error, setError] = useState("")
 
-  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    const data = new FormData(e.currentTarget)
-    const email = String(data.get("email") ?? "").trim()
-    const password = String(data.get("password") ?? "")
-
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 6) {
-      toast.error("Check your details", {
-        description: "Please enter a valid email address and password.",
-      })
-      return
-    }
-
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (submitting) return
+    const fields = new FormData(event.currentTarget)
+    const email = String(fields.get("email") ?? "").trim()
+    const password = String(fields.get("password") ?? "")
+    setError("")
     setSubmitting(true)
     try {
-      const auth = await login(email, password)
-      toast.success("Welcome back", {
-        description: `Signed in as ${auth.user.name}.`,
-      })
-      window.location.href = "/events"
-    } catch (err: any) {
-      toast.error("Login failed", {
-        description: err.message || "Invalid credentials. Please check your email and password.",
-      })
+      await login(email, password)
+      window.location.assign("/events")
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not sign in. Try again.")
       setSubmitting(false)
     }
   }
 
   return (
-    <AuthShell
-      title="NGO Operations Console"
-      description="Authorized staff access for certificate issuance, cohort tracking, and verification management."
-      footer={
-        <div className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground/80">
-          <ShieldAlert className="size-3.5" />
-          <span>Restricted system &bull; All administrative actions are cryptographically signed</span>
+    <AuthShell title="Sign in to your workspace" description="Manage events and issue certificates for Clinically Evolve."
+      footer={<Link href="/verify" className="inline-flex min-h-10 flex-wrap items-center gap-2 rounded-md text-sm font-bold text-primary hover:underline">
+        <ShieldCheck className="size-4" aria-hidden="true" /> Verify a certificate <ArrowUpRight className="size-4" aria-hidden="true" />
+      </Link>}>
+      <form className="space-y-4" onSubmit={handleSubmit}>
+        <div>
+          <label htmlFor="staff-email" className="text-sm font-extrabold">Staff email</label>
+          <Input id="staff-email" name="email" type="email" autoComplete="username" placeholder="name@example.org" required disabled={submitting} className="mt-1.5 bg-card" />
         </div>
-      }
-    >
-      <form className="flex flex-col gap-5" onSubmit={handleSubmit} noValidate>
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="email">Staff Email Address</FieldLabel>
-            <InputGroup>
-              <InputGroupAddon>
-                <Mail data-icon="inline-start" />
-              </InputGroupAddon>
-              <InputGroupInput
-                id="email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                placeholder="admin@credentia.local"
-                defaultValue="admin@credentia.local"
-                required
-                disabled={submitting}
-              />
-            </InputGroup>
-          </Field>
-
-          <Field>
-            <FieldLabel htmlFor="password">Password</FieldLabel>
-            <InputGroup>
-              <InputGroupAddon>
-                <Lock data-icon="inline-start" />
-              </InputGroupAddon>
-              <InputGroupInput
-                id="password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                placeholder="••••••••"
-                required
-                disabled={submitting}
-              />
-            </InputGroup>
-          </Field>
-        </FieldGroup>
-
-        <Button type="submit" size="lg" className="mt-2 w-full" disabled={submitting}>
-          {submitting ? (
-            <>
-              <Loader2 data-icon="inline-start" className="animate-spin" />
-              Signing in…
-            </>
-          ) : (
-            "Sign In to Operations Console"
-          )}
+        <div>
+          <label htmlFor="staff-password" className="text-sm font-extrabold">Password</label>
+          <div className="relative mt-1.5">
+            <Input id="staff-password" name="password" type={visible ? "text" : "password"} required autoComplete="current-password" disabled={submitting} className="bg-card pr-12" />
+            <button type="button" onClick={() => setVisible(!visible)} aria-label={visible ? "Hide password" : "Show password"} className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-md text-muted-foreground hover:text-primary">
+              {visible ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+            </button>
+          </div>
+        </div>
+        {error && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive">{error}</p>}
+        <Button type="submit" className="w-full" disabled={submitting}>
+          {submitting ? <><LoaderCircle data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> Signing in…</> : <>Sign in <ArrowRight data-icon="inline-end" /></>}
         </Button>
       </form>
     </AuthShell>

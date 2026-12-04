@@ -8,14 +8,19 @@
     <PackageReference Include="Google.Apis.Sheets.v4" />
     <PackageReference Include="MailKit" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
+    <PackageReference Include="Npgsql" />
     <PackageReference Include="PDFsharp" />
     <PackageReference Include="UglyToad.PdfPig" />
     <PackageReference Include="QRCoder" />
-    <PackageReference Include="System.Security.Cryptography.Pkcs" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" VersionOverride="8.0.2" />
   </ItemGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="Assets/Fonts/*.ttf" />
     <Content Include="Assets/Fonts/OFL.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/DatabaseProvider.cs" Link="Persistence/DatabaseProvider.cs" />
   </ItemGroup>
 </Project>

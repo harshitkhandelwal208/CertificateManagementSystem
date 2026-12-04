@@ -3,112 +3,50 @@
 import Link from "next/link"
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
-import { ArrowLeft, ArrowRight, CalendarDays } from "lucide-react"
+import { ArrowRight, CalendarDays } from "lucide-react"
 import { AppShell } from "@/components/dashboard/app-shell"
-import { Stepper } from "@/components/dashboard/stepper"
-import { Button } from "@/components/ui/button"
-import { Field, FieldLabel, FieldDescription, FieldGroup } from "@/components/ui/field"
+import { Stepper, newEventSteps } from "@/components/dashboard/stepper"
+import { WorkspaceBack, WorkspaceHeading } from "@/components/dashboard/workspace-heading"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
-
-export interface EventDraft {
-  name: string
-  description: string
-}
-
-const DRAFT_KEY = "credentia:event-draft"
-
-export function loadDraft(): EventDraft | null {
-  if (typeof window === "undefined") return null
-  try {
-    const raw = window.sessionStorage.getItem(DRAFT_KEY)
-    return raw ? (JSON.parse(raw) as EventDraft) : null
-  } catch {
-    return null
-  }
-}
-
-export function saveDraft(draft: EventDraft) {
-  if (typeof window === "undefined") return
-  window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
-}
+import { loadDraft, saveDraft } from "@/lib/event-draft"
 
 export default function NewEventPage() {
   const router = useRouter()
   const [name, setName] = useState("")
-  const [description, setDescription] = useState("")
 
-  useEffect(() => {
-    const draft = loadDraft()
-    if (draft) {
-      setName(draft.name)
-      setDescription(draft.description)
-    }
-  }, [])
+  useEffect(() => { setName(loadDraft()?.name ?? "") }, [])
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
+  function handleSubmit(event: React.FormEvent) {
+    event.preventDefault()
     if (!name.trim()) return
-    saveDraft({ name: name.trim(), description: description.trim() })
+    saveDraft({ name: name.trim(), templateKey: loadDraft()?.templateKey ?? `draft-${crypto.randomUUID()}` })
     router.push("/events/new/template")
   }
 
   return (
     <AppShell>
-      <Link
-        href="/events"
-        className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <ArrowLeft className="size-4" />
-        Back to events
-      </Link>
-
-      <div className="mx-auto max-w-lg">
-        <div className="mb-8 flex flex-col items-start gap-3">
-          <div className="flex size-11 items-center justify-center rounded-full bg-primary/10 text-primary">
-            <CalendarDays className="size-5" />
+      <div className="mx-auto max-w-3xl">
+        <WorkspaceHeading title="Create an event" description="Start with a name for the program, cohort, or activity you’re recognizing.">
+          <WorkspaceBack href="/events">All events</WorkspaceBack>
+          <Stepper steps={newEventSteps} current={1} />
+        </WorkspaceHeading>
+        <form onSubmit={handleSubmit} className="staff-panel">
+          <div className="border-b border-border p-4 sm:px-6 sm:py-5">
+            <div className="flex items-center gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-primary"><CalendarDays className="size-5" aria-hidden="true" /></span>
+              <h2 className="text-base font-extrabold">Event details</h2>
+            </div>
+            <div className="mt-5 max-w-lg">
+              <label htmlFor="event-name" className="text-sm font-bold">Event name</label>
+              <Input id="event-name" className="mt-2 bg-card" aria-describedby="event-name-hint" placeholder="e.g. Community Health Workshop" value={name}
+                onChange={(event) => setName(event.target.value)} maxLength={200} required />
+              <p id="event-name-hint" className="mt-2 text-xs leading-relaxed text-muted-foreground">The name appears in your events list and on public verification pages.</p>
+            </div>
           </div>
-          <Stepper steps={["Event details", "Design", "Confirm"]} current={1} />
-          <h1 className="font-serif text-2xl font-semibold text-foreground">Create a new event</h1>
-          <p className="text-sm text-muted-foreground">
-            Give your event a name. You&apos;ll choose a certificate design and add recipients next.
-          </p>
-        </div>
-
-        <form onSubmit={handleSubmit} className="rounded-xl border border-border bg-card p-6 shadow-sm">
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="event-name">Event name</FieldLabel>
-              <Input
-                id="event-name"
-                placeholder="e.g. 2026 Volunteer Training"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                autoFocus
-                required
-              />
-              <FieldDescription>This appears on the certificate and in your events list.</FieldDescription>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="event-description">Description (optional)</FieldLabel>
-              <Textarea
-                id="event-description"
-                placeholder="A short description of what this credential recognizes"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={3}
-              />
-            </Field>
-          </FieldGroup>
-
-          <div className="mt-6 flex items-center justify-end gap-3">
-            <Button type="button" variant="outline" render={<Link href="/events" />}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={!name.trim()}>
-              Continue
-              <ArrowRight data-icon="inline-end" />
-            </Button>
+          <div className="flex flex-wrap justify-end gap-2 p-4 sm:px-6">
+            <Link className={buttonVariants({ variant: "outline" })} href="/events">Cancel</Link>
+            <Button type="submit" disabled={!name.trim()}>Continue <ArrowRight data-icon="inline-end" /></Button>
           </div>
         </form>
       </div>

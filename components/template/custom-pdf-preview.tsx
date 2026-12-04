@@ -1,808 +1,343 @@
 "use client"
 
-import { useEffect, useRef, useState, useCallback } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
-  FileText,
-  Loader2,
-  RotateCcw,
-  Move,
-  AlignLeft,
-  AlignCenter,
-  AlignRight,
-  Bold,
-  Type,
-  Palette,
-  Check,
-  Sparkles,
-  ArrowUp,
-  ArrowDown,
-  ArrowLeft as ArrowLeftIcon,
-  ArrowRight as ArrowRightIcon,
+  AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowLeft, ArrowRight, ArrowUp,
+  Bold, FileText, LoaderCircle, Minus, Plus, RotateCcw,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { getCustomTemplate, saveCustomTemplate } from "@/lib/custom-template"
-import {
-  AVAILABLE_FONTS,
-  COLOR_PRESETS,
-  DEFAULT_TEMPLATE_LAYOUT,
-  LAYOUT_PRESETS,
-  type TemplateLayoutConfig,
-} from "@/lib/template-layout"
+import { prepareTemplate } from "@/lib/prepare-template"
+import { AVAILABLE_FONTS, COLOR_PRESETS, DEFAULT_TEMPLATE_LAYOUT, LAYOUT_PRESETS, type TemplateLayoutConfig } from "@/lib/template-layout"
 import { cn } from "@/lib/utils"
 import { loadPdfJs } from "@/lib/pdfjs-loader"
-import { type Box, fitName, NAME_MIN_FONT_PT } from "@/lib/name-fit"
-
-interface CustomPdfPreviewProps {
-  storageKey: string
-  className?: string
-  sampleName?: string
-  sampleEvent?: string
-  allowCustomization?: boolean
-  onLayoutChange?: (layout: TemplateLayoutConfig) => void
-}
-
-interface PdfTextItem {
-  str?: string
-  transform?: number[]
-  width?: number
-  height?: number
-}
-
-type Matrix = [number, number, number, number, number, number]
-
-/** Applies matrix `m` after `ctm` (PDF row-vector convention). */
-function multiplyMatrix(m: number[], ctm: Matrix): Matrix {
-  const [a, b, c, d, e, f] = m
-  return [
-    a * ctm[0] + b * ctm[2],
-    a * ctm[1] + b * ctm[3],
-    c * ctm[0] + d * ctm[2],
-    c * ctm[1] + d * ctm[3],
-    e * ctm[0] + f * ctm[2] + ctm[4],
-    e * ctm[1] + f * ctm[3] + ctm[5],
-  ]
-}
-
-/** Images covering at least this share of the page are background art, not content. Matches the engine. */
-const BACKGROUND_IMAGE_AREA_RATIO = 0.5
-
-/**
- * Template text and images as top-left point rectangles, so the preview keeps the name clear of the
- * same content the server avoids. Background images (half the page or more) are skipped, as on the
- * server. Vector art and repeated images are not included.
- */
-async function readTemplateObstacles(
-  page: {
-    getTextContent(): Promise<{ items: unknown[] }>
-    getOperatorList(): Promise<{ fnArray: number[]; argsArray: unknown[][] }>
-  },
-  pdfjs: { OPS: Record<string, number> },
-  pageWidth: number,
-  pageHeight: number
-): Promise<Box[]> {
-  const boxes: Box[] = []
-
-  const content = await page.getTextContent()
-  for (const item of content.items as PdfTextItem[]) {
-    if (!item.str?.trim() || !item.transform) continue
-    const [, , , d, e, f] = item.transform
-    const height = Math.abs(d) || item.height || 0
-    const width = item.width ?? 0
-    boxes.push({ left: e, right: e + width, top: pageHeight - (f + height), bottom: pageHeight - f })
-  }
-
-  const { OPS } = pdfjs
-  const ops = await page.getOperatorList()
-  const stack: Matrix[] = []
-  let ctm: Matrix = [1, 0, 0, 1, 0, 0]
-  ops.fnArray.forEach((fn, index) => {
-    const args = ops.argsArray[index] as unknown[]
-    if (fn === OPS.save) {
-      stack.push(ctm)
-    } else if (fn === OPS.restore) {
-      ctm = stack.pop() ?? [1, 0, 0, 1, 0, 0]
-    } else if (fn === OPS.transform) {
-      ctm = multiplyMatrix(args as number[], ctm)
-    } else if (fn === OPS.paintFormXObjectBegin) {
-      stack.push(ctm)
-      ctm = multiplyMatrix(args[0] as number[], ctm)
-    } else if (fn === OPS.paintFormXObjectEnd) {
-      ctm = stack.pop() ?? [1, 0, 0, 1, 0, 0]
-    } else if (
-      fn === OPS.paintImageXObject ||
-      fn === OPS.paintInlineImageXObject ||
-      fn === OPS.paintImageMaskXObject
-    ) {
-      // The image occupies the unit square in user space; transform its corners to page space.
-      const corners = [
-        [0, 0],
-        [1, 0],
-        [0, 1],
-        [1, 1],
-      ].map(([x, y]) => [x * ctm[0] + y * ctm[2] + ctm[4], x * ctm[1] + y * ctm[3] + ctm[5]])
-      const xs = corners.map((c) => c[0])
-      const ys = corners.map((c) => c[1])
-      const left = Math.min(...xs)
-      const right = Math.max(...xs)
-      const bottomUp = Math.min(...ys)
-      const topUp = Math.max(...ys)
-      const area = (right - left) * (topUp - bottomUp)
-      if (area <= 0 || area >= BACKGROUND_IMAGE_AREA_RATIO * pageWidth * pageHeight) return
-      boxes.push({ left, right, top: pageHeight - topUp, bottom: pageHeight - bottomUp })
-    }
-  })
-
-  return boxes
-}
-
-let measureContext: CanvasRenderingContext2D | null = null
-function getMeasureContext(): CanvasRenderingContext2D | null {
-  if (!measureContext && typeof document !== "undefined") {
-    measureContext = document.createElement("canvas").getContext("2d")
-  }
-  return measureContext
-}
-
-async function uploadTemplateToServer(storageKey: string, file: Blob, fileName: string) {
-  const formData = new FormData()
-  formData.append("file", file, fileName)
-  formData.append("templateKey", storageKey)
-  const response = await fetch("/api/templates/upload", { method: "POST", body: formData })
-  if (!response.ok) {
-    const data = (await response.json().catch(() => null)) as { error?: string } | null
-    throw new Error(data?.error || "Could not upload PDF template")
-  }
-}
+import { fitName, type Box } from "@/lib/name-fit"
+import { readTemplateObstacles } from "@/lib/template-obstacles"
 
 export function useCustomPdfTemplate(storageKey: string) {
+  const [localTemplate, setLocalTemplate] = useState<{ blob: Blob; name: string } | null>(null)
   const [pdfUrl, setPdfUrl] = useState<string | null>(null)
-  const [fileName, setFileName] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    let objectUrl: string | null = null
     let active = true
-
+    if (!storageKey) return
     setLoading(true)
+    setLocalTemplate(null)
     getCustomTemplate(storageKey)
-      .then((template) => {
-        if (!active || !template) return
-        objectUrl = URL.createObjectURL(template.blob)
-        setPdfUrl(objectUrl)
-        setFileName(template.name)
-        void uploadTemplateToServer(storageKey, template.blob, template.name).catch(() => {})
-      })
-      .catch(() => {
-        if (active) setPdfUrl(null)
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-
-    return () => {
-      active = false
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
-    }
+      .then((template) => { if (active) setLocalTemplate(template) })
+      .catch(() => { if (active) setLocalTemplate(null) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
   }, [storageKey])
 
-  async function saveFile(file: File) {
-    await uploadTemplateToServer(storageKey, file, file.name)
-    await saveCustomTemplate(storageKey, file)
-    setPdfUrl((currentUrl) => {
-      if (currentUrl) URL.revokeObjectURL(currentUrl)
-      return URL.createObjectURL(file)
-    })
-    setFileName(file.name)
+  useEffect(() => {
+    const url = localTemplate ? URL.createObjectURL(localTemplate.blob) : null
+    setPdfUrl(url)
+    return () => { if (url) URL.revokeObjectURL(url) }
+  }, [localTemplate])
+
+  async function requireSuccess(response: Response) {
+    if (!response.ok) {
+      const data = await response.json().catch(() => null)
+      throw new Error(data?.error || "Could not upload the template.")
+    }
   }
 
-  return { pdfUrl, fileName, loading, saveFile }
+  async function remember(pdfFile: File) {
+    try {
+      localStorage.removeItem(`certificate-layout:${storageKey}`)
+      await saveCustomTemplate(storageKey, pdfFile)
+    } catch {
+      // The server copy remains available when local browser storage is blocked.
+    }
+    setLocalTemplate({ blob: pdfFile, name: pdfFile.name })
+  }
+
+  async function saveFile(file: File) {
+    const prepared = await prepareTemplate(new Uint8Array(await file.arrayBuffer()), file.name)
+    const formData = new FormData()
+    formData.append("file", file, file.name)
+    formData.append("templateKey", storageKey)
+    const response = await fetch("/api/templates/upload", { method: "POST", body: formData })
+    await requireSuccess(response)
+    await remember(new File([new Uint8Array(prepared)], file.name, { type: "application/pdf" }))
+  }
+
+  async function useCoastalCare() {
+    const response = await fetch("/api/templates/coastal-care", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ templateKey: storageKey }),
+    })
+    await requireSuccess(response)
+    await remember(new File([await response.blob()], "Coastal Care 5.0.pdf", { type: "application/pdf" }))
+  }
+
+  return { pdfUrl, fileName: localTemplate?.name, loading, saveFile, useCoastalCare }
 }
 
-export function CustomPdfPreview({
-  storageKey,
-  className,
-  sampleName = "Recipient Name",
-  sampleEvent,
-  allowCustomization = true,
-  onLayoutChange,
-}: CustomPdfPreviewProps) {
-  const { pdfUrl, fileName, loading } = useCustomPdfTemplate(storageKey)
-  const containerRef = useRef<HTMLDivElement>(null)
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const [layout, setLayout] = useState<TemplateLayoutConfig>(DEFAULT_TEMPLATE_LAYOUT)
-  const [isDragging, setIsDragging] = useState(false)
-  const [savedStatus, setSavedStatus] = useState<"saved" | "saving" | null>(null)
-  const [showColorMenu, setShowColorMenu] = useState(false)
-  const [aspectRatio, setAspectRatio] = useState<number>(1.414)
-  const [renderingCanvas, setRenderingCanvas] = useState<boolean>(true)
-  const [containerWidth, setContainerWidth] = useState<number>(842)
-  const [pageSize, setPageSize] = useState<{ width: number; height: number }>({ width: 842, height: 595 })
-  const [obstacles, setObstacles] = useState<Box[]>([])
+const alignmentOptions = [
+  { value: "left", label: "Align left", icon: AlignLeft },
+  { value: "center", label: "Align center", icon: AlignCenter },
+  { value: "right", label: "Align right", icon: AlignRight },
+] as const
 
-  // Track container width for true-to-scale font sizing
+const directions = [
+  { x: -0.8, y: 0, label: "Nudge left", icon: ArrowLeft },
+  { x: 0, y: -0.8, label: "Nudge up", icon: ArrowUp },
+  { x: 0, y: 0.8, label: "Nudge down", icon: ArrowDown },
+  { x: 0.8, y: 0, label: "Nudge right", icon: ArrowRight },
+]
+
+function position(value: number) {
+  return Math.min(98, Math.max(2, Math.round(value * 10) / 10))
+}
+
+export function CustomPdfPreview({ storageKey, pdfUrl, fileName, onLayoutChange }: {
+  storageKey: string
+  pdfUrl: string
+  fileName?: string
+  onLayoutChange: (layout: TemplateLayoutConfig | null) => void
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const pointerMode = useRef<"move" | "tap" | null>(null)
+  const layoutRef = useRef(DEFAULT_TEMPLATE_LAYOUT)
+  const [layout, setLayout] = useState(DEFAULT_TEMPLATE_LAYOUT)
+  const [layoutLoaded, setLayoutLoaded] = useState(false)
+  const [dimensions, setDimensions] = useState({ width: 842, height: 595 })
+  const [stageWidth, setStageWidth] = useState(0)
+  const [renderStatus, setRenderStatus] = useState<"loading" | "ready" | "error">("loading")
+  const [fontStatus, setFontStatus] = useState<"checking" | "ready" | "unavailable">("ready")
+  const [dragging, setDragging] = useState(false)
+  const [obstacles, setObstacles] = useState<Box[]>([])
+  const [sampleName, setSampleName] = useState("")
+  const [fontVersion, setFontVersion] = useState(0)
+  const displayedName = sampleName.trim() || "Alex Morgan"
+  const fontFamily = layout.fontFamily === "Times New Roman"
+    ? '"Certificate Times New Roman", "Times New Roman", serif'
+    : `"${layout.fontFamily}", ${AVAILABLE_FONTS.find((font) => font.id === layout.fontFamily)?.style ?? "sans-serif"}`
+
   useEffect(() => {
-    if (!containerRef.current) return
-    const updateWidth = () => {
-      if (containerRef.current && containerRef.current.clientWidth > 0) {
-        setContainerWidth(containerRef.current.clientWidth)
-      }
-    }
-    updateWidth()
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.contentRect.width > 0) {
-          setContainerWidth(entry.contentRect.width)
-        }
-      }
+    let active = true
+    document.fonts.load(`${layout.fontWeight} 20px ${fontFamily}`)
+      .then(() => { if (active) setFontVersion((value) => value + 1) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [fontFamily, layout.fontWeight])
+
+  const fit = useMemo(() => {
+    void fontVersion
+    if (renderStatus !== "ready") return null
+    const context = document.createElement("canvas").getContext("2d")
+    if (!context) return null
+    return fitName({
+      text: displayedName,
+      maxFontPt: layout.fontSize,
+      anchorX: dimensions.width * layout.xPercent / 100,
+      anchorY: dimensions.height * layout.yPercent / 100,
+      align: layout.textAlign,
+      pageWidth: dimensions.width,
+      pageHeight: dimensions.height,
+      obstacles,
+    }, (text, size) => {
+      context.font = `${layout.fontWeight} ${size}px ${fontFamily}`
+      return context.measureText(text).width
     })
-    observer.observe(containerRef.current)
+  }, [dimensions, displayedName, fontFamily, fontVersion, layout, obstacles, renderStatus])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let cached: TemplateLayoutConfig | undefined
+    try {
+      const data = localStorage.getItem(`certificate-layout:${storageKey}`)
+      if (data) cached = JSON.parse(data) as TemplateLayoutConfig
+    } catch {}
+    fetch(`/api/templates/layout?templateKey=${encodeURIComponent(storageKey)}`, { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : DEFAULT_TEMPLATE_LAYOUT)
+      .catch(() => DEFAULT_TEMPLATE_LAYOUT)
+      .then((stored: TemplateLayoutConfig) => {
+        if (controller.signal.aborted) return
+        layoutRef.current = cached ?? stored
+        setLayout(layoutRef.current)
+        setLayoutLoaded(true)
+      })
+    return () => controller.abort()
+  }, [storageKey])
+
+  useEffect(() => {
+    if (layout.fontFamily !== "Times New Roman") {
+      setFontStatus("ready")
+      return
+    }
+    const controller = new AbortController()
+    setFontStatus("checking")
+    fetch(`/api/templates/times-font?weight=${layout.fontWeight === "bold" ? "bold" : "regular"}`, { signal: controller.signal })
+      .then((response) => { if (!controller.signal.aborted) setFontStatus(response.ok ? "ready" : "unavailable") })
+      .catch(() => { if (!controller.signal.aborted) setFontStatus("unavailable") })
+    return () => controller.abort()
+  }, [layout.fontFamily, layout.fontWeight])
+
+  useEffect(() => {
+    onLayoutChange(layoutLoaded && fit && fontStatus === "ready" ? layout : null)
+  }, [layoutLoaded, fit, fontStatus, layout, onLayoutChange])
+
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    const observer = new ResizeObserver(([entry]) => setStageWidth(entry.contentRect.width))
+    observer.observe(stage)
     return () => observer.disconnect()
   }, [])
 
-  // Render PDF directly to HTML5 Canvas (guarantees 100% 1:1 pixel coordinates without viewer toolbars)
   useEffect(() => {
-    if (!pdfUrl) return
     let active = true
-    setRenderingCanvas(true)
+    let dispose: (() => void) | undefined
+    setRenderStatus("loading")
+    loadPdfJs().then(async (pdfjs) => {
+      if (!active) return
+      const task = pdfjs.getDocument({ url: pdfUrl, enableXfa: false })
+      dispose = () => { void task.destroy().catch(() => {}) }
+      const pdf = await task.promise
+      const page = await pdf.getPage(1)
+      const canvas = canvasRef.current
+      if (!active || !canvas) return
+      const { width, height } = page.getViewport({ scale: 1 })
+      setDimensions({ width, height })
+      const scale = Math.min(Math.max(1.5, window.devicePixelRatio || 1), 3500 / Math.max(width, height))
+      const viewport = page.getViewport({ scale })
+      canvas.width = viewport.width
+      canvas.height = viewport.height
+      const context = canvas.getContext("2d")
+      if (!context) throw new Error("Canvas is unavailable")
+      const [templateObstacles] = await Promise.all([
+        readTemplateObstacles(page, pdfjs, width, height),
+        page.render({ canvas, canvasContext: context, viewport }).promise,
+      ])
+      if (active) {
+        setObstacles(templateObstacles)
+        setRenderStatus("ready")
+      }
+    }).catch(() => { if (active) setRenderStatus("error") })
 
-    loadPdfJs()
-      .then(async (pdfjs) => {
-        const loadingTask = pdfjs.getDocument(pdfUrl)
-        const pdf = await loadingTask.promise
-        if (!active) return
-        const page = await pdf.getPage(1)
-        if (!active) return
-
-        const baseViewport = page.getViewport({ scale: 1 })
-        const pageRatio = baseViewport.width / baseViewport.height
-        setAspectRatio(pageRatio)
-        setPageSize({ width: baseViewport.width, height: baseViewport.height })
-        readTemplateObstacles(page, pdfjs, baseViewport.width, baseViewport.height)
-          .then((boxes) => {
-            if (active) setObstacles(boxes)
-          })
-          .catch((err) => console.error("Could not read template text for name fitting:", err))
-
-        const canvas = canvasRef.current
-        if (!canvas) return
-        const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1
-        const scale = Math.max(2, dpr * 1.5)
-        const viewport = page.getViewport({ scale })
-
-        canvas.width = viewport.width
-        canvas.height = viewport.height
-
-        const ctx = canvas.getContext("2d")
-        if (!ctx) return
-        const renderTask = page.render({ canvasContext: ctx, viewport })
-        await renderTask.promise
-        if (active) setRenderingCanvas(false)
-      })
-      .catch((err) => {
-        console.error("PDF canvas preview error:", err)
-        if (active) setRenderingCanvas(false)
-      })
-
-    return () => {
-      active = false
-    }
+    return () => { active = false; dispose?.() }
   }, [pdfUrl])
 
-  // Fetch initial layout from server
-  useEffect(() => {
-    let active = true
-    fetch(`/api/templates/layout?templateKey=${encodeURIComponent(storageKey)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: TemplateLayoutConfig | null) => {
-        if (active && data) {
-          setLayout(data)
-          onLayoutChange?.(data)
-        }
-      })
-      .catch(() => {})
-
-    return () => {
-      active = false
-    }
-  }, [storageKey, onLayoutChange])
-
-  // Save layout to server
-  const saveLayoutToServer = useCallback(
-    async (updated: TemplateLayoutConfig) => {
-      setSavedStatus("saving")
-      try {
-        await fetch("/api/templates/layout", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            templateKey: storageKey,
-            layout: updated,
-          }),
-        })
-        setSavedStatus("saved")
-        setTimeout(() => setSavedStatus(null), 2500)
-      } catch {
-        setSavedStatus(null)
-      }
-    },
-    [storageKey]
-  )
-
-  // Debounced auto-save
-  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null)
-  const updateLayout = useCallback(
-    (updater: (prev: TemplateLayoutConfig) => TemplateLayoutConfig) => {
-      setLayout((prev) => {
-        const next = updater(prev)
-        onLayoutChange?.(next)
-        if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current)
-        debounceTimerRef.current = setTimeout(() => {
-          void saveLayoutToServer(next)
-        }, 350)
-        return next
-      })
-    },
-    [saveLayoutToServer, onLayoutChange]
-  )
-
-  // Pointer drag calculation
-  const handlePointerDown = (e: React.PointerEvent) => {
-    if (!allowCustomization || !containerRef.current) return
-    e.preventDefault()
-    setIsDragging(true)
-
-    const rect = containerRef.current.getBoundingClientRect()
-    const calcCoords = (clientX: number, clientY: number) => {
-      const xPx = clientX - rect.left
-      const yPx = clientY - rect.top
-
-      const xPercent = Math.max(2, Math.min(98, (xPx / rect.width) * 100))
-      const yPercent = Math.max(2, Math.min(98, (yPx / rect.height) * 100))
-
-      return {
-        xPercent: Math.round(xPercent * 10) / 10,
-        yPercent: Math.round(yPercent * 10) / 10,
-      }
-    }
-
-    // If clicking directly onto canvas away from text box, immediately reposition to clicked spot!
-    const target = e.target as HTMLElement
-    const clickedOnElement = target.closest(".group\\/element")
-    if (!clickedOnElement) {
-      const initial = calcCoords(e.clientX, e.clientY)
-      updateLayout((prev) => ({ ...prev, ...initial }))
-    }
-
-    const handlePointerMove = (moveEvent: PointerEvent) => {
-      const next = calcCoords(moveEvent.clientX, moveEvent.clientY)
-      updateLayout((prev) => ({
-        ...prev,
-        ...next,
-      }))
-    }
-
-    const handlePointerUp = () => {
-      setIsDragging(false)
-      window.removeEventListener("pointermove", handlePointerMove)
-      window.removeEventListener("pointerup", handlePointerUp)
-    }
-
-    window.addEventListener("pointermove", handlePointerMove)
-    window.addEventListener("pointerup", handlePointerUp)
+  function update(changes: Partial<TemplateLayoutConfig>) {
+    const next = { ...layoutRef.current, ...changes }
+    layoutRef.current = next
+    setLayout(next)
+    try { localStorage.setItem(`certificate-layout:${storageKey}`, JSON.stringify(next)) } catch {}
   }
 
-  // Nudge positioning by 0.5%
-  const nudge = (dx: number, dy: number) => {
-    updateLayout((prev) => ({
-      ...prev,
-      xPercent: Math.max(2, Math.min(98, Math.round((prev.xPercent + dx) * 10) / 10)),
-      yPercent: Math.max(2, Math.min(98, Math.round((prev.yPercent + dy) * 10) / 10)),
-    }))
+  function placeName(event: React.PointerEvent<HTMLDivElement>) {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    update({
+      xPercent: position((event.clientX - bounds.left) * 100 / bounds.width),
+      yPercent: position((event.clientY - bounds.top) * 100 / bounds.height),
+    })
   }
 
-  if (loading) {
-    return (
-      <div className="flex aspect-[7/5] items-center justify-center rounded-xl border border-border bg-muted/30">
-        <Loader2 className="size-6 animate-spin text-muted-foreground" aria-label="Loading PDF preview" />
+  const canvasScale = stageWidth / dimensions.width
+  const anchor = { left: 0, center: -50, right: -100 }[layout.textAlign]
+
+  return <div className="staff-editor">
+    <section className="staff-panel min-w-0 overflow-hidden" aria-labelledby="preview-title">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
+        <h2 id="preview-title" className="text-sm font-extrabold">Certificate preview</h2>
+        {fileName && <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground"><FileText className="size-3.5 shrink-0" aria-hidden="true" /><span className="max-w-48 truncate">{fileName}</span></span>}
       </div>
-    )
-  }
-
-  if (!pdfUrl) {
-    return (
-      <div className="flex aspect-[7/5] flex-col items-center justify-center gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-6 text-center">
-        <RotateCcw className="size-6 text-destructive" />
-        <p className="text-sm font-medium text-foreground">This PDF preview is unavailable.</p>
-        <p className="text-xs text-muted-foreground">Upload the template again to continue.</p>
-      </div>
-    )
-  }
-
-  // Points-to-CSS-pixel ratio for the rendered page, so font sizes match the issued PDF.
-  const pxPerPt = containerWidth / pageSize.width
-  const fit = fitName(
-    {
-      text: sampleName,
-      fontFamily: layout.fontFamily,
-      bold: layout.fontWeight === "bold",
-      maxFontPt: layout.fontSize,
-      anchorX: (layout.xPercent / 100) * pageSize.width,
-      anchorY: (layout.yPercent / 100) * pageSize.height,
-      align: layout.textAlign,
-      pageWidth: pageSize.width,
-      pageHeight: pageSize.height,
-      obstacles,
-    },
-    (text, fontPt) => {
-      const ctx = getMeasureContext()
-      if (!ctx) return 0
-      ctx.font = `${layout.fontWeight === "bold" ? 700 : 400} ${fontPt * pxPerPt}px "${layout.fontFamily}"`
-      return ctx.measureText(text).width / pxPerPt
-    }
-  )
-  const displayFontPt = fit?.fontPt ?? NAME_MIN_FONT_PT
-
-  const transformStyle =
-    layout.textAlign === "left"
-      ? "translate(0, -50%)"
-      : layout.textAlign === "right"
-      ? "translate(-100%, -50%)"
-      : "translate(-50%, -50%)"
-
-  return (
-    <div className={cn("flex flex-col gap-3", className)}>
-      {/* Canva-Style Design Toolbar */}
-      {allowCustomization && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-2.5 shadow-sm">
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            {/* Font Family Selector */}
-            <div className="flex items-center gap-1 text-xs">
-              <Type className="size-3.5 text-muted-foreground ml-1" />
-              <select
-                aria-label="Font Family"
-                value={layout.fontFamily}
-                onChange={(e) => updateLayout((prev) => ({ ...prev, fontFamily: e.target.value }))}
-                className="h-8 rounded-lg border border-border bg-background px-2 text-xs font-medium text-foreground outline-none hover:bg-muted focus:ring-2 focus:ring-ring"
-              >
-                {AVAILABLE_FONTS.map((font) => (
-                  <option key={font.id} value={font.id}>
-                    {font.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Font Size Stepper */}
-            <div className="flex items-center rounded-lg border border-border bg-background">
-              <button
-                type="button"
-                onClick={() => updateLayout((prev) => ({ ...prev, fontSize: Math.max(14, prev.fontSize - 2) }))}
-                className="flex size-8 items-center justify-center text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
-                title="Decrease font size"
-              >
-                -
-              </button>
-              <span className="w-11 text-center text-xs font-mono font-medium text-foreground">
-                {layout.fontSize}pt
-              </span>
-              <button
-                type="button"
-                onClick={() => updateLayout((prev) => ({ ...prev, fontSize: Math.min(72, prev.fontSize + 2) }))}
-                className="flex size-8 items-center justify-center text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
-                title="Increase font size"
-              >
-                +
-              </button>
-            </div>
-
-            {/* Bold Toggle */}
-            <button
-              type="button"
-              onClick={() =>
-                updateLayout((prev) => ({
-                  ...prev,
-                  fontWeight: prev.fontWeight === "bold" ? "normal" : "bold",
-                }))
-              }
-              className={cn(
-                "flex size-8 items-center justify-center rounded-lg border text-xs transition-colors",
-                layout.fontWeight === "bold"
-                  ? "border-primary bg-primary/10 text-primary font-bold"
-                  : "border-border bg-background text-muted-foreground hover:bg-muted"
-              )}
-              title="Toggle Bold"
-            >
-              <Bold className="size-3.5" />
-            </button>
-
-            {/* Text Alignment */}
-            <div className="flex items-center rounded-lg border border-border bg-background p-0.5">
-              <button
-                type="button"
-                onClick={() => updateLayout((prev) => ({ ...prev, textAlign: "left" }))}
-                className={cn(
-                  "flex size-7 items-center justify-center rounded-md text-xs transition-colors",
-                  layout.textAlign === "left"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                )}
-                title="Align Left (Award line)"
-              >
-                <AlignLeft className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => updateLayout((prev) => ({ ...prev, textAlign: "center" }))}
-                className={cn(
-                  "flex size-7 items-center justify-center rounded-md text-xs transition-colors",
-                  layout.textAlign === "center"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                )}
-                title="Align Center"
-              >
-                <AlignCenter className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => updateLayout((prev) => ({ ...prev, textAlign: "right" }))}
-                className={cn(
-                  "flex size-7 items-center justify-center rounded-md text-xs transition-colors",
-                  layout.textAlign === "right"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                )}
-                title="Align Right"
-              >
-                <AlignRight className="size-3.5" />
-              </button>
-            </div>
-
-            {/* Color Swatches */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setShowColorMenu(!showColorMenu)}
-                className="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2 text-xs font-medium text-foreground hover:bg-muted"
-                title="Text Color"
-              >
-                <span className="size-3.5 rounded-full border border-black/20" style={{ backgroundColor: layout.color }} />
-                <Palette className="size-3 text-muted-foreground" />
-              </button>
-
-              {showColorMenu && (
-                <div className="absolute left-0 top-full z-30 mt-1 flex flex-col gap-2 rounded-xl border border-border bg-card p-3 shadow-xl backdrop-blur-md">
-                  <p className="text-[11px] font-medium text-muted-foreground">Select text color:</p>
-                  <div className="flex items-center gap-1.5">
-                    {COLOR_PRESETS.map((preset) => (
-                      <button
-                        key={preset.hex}
-                        type="button"
-                        onClick={() => {
-                          updateLayout((prev) => ({ ...prev, color: preset.hex }))
-                          setShowColorMenu(false)
-                        }}
-                        className={cn(
-                          "size-6 rounded-full border border-black/20 transition-transform hover:scale-110",
-                          layout.color === preset.hex && "ring-2 ring-primary ring-offset-1"
-                        )}
-                        style={{ backgroundColor: preset.hex }}
-                        title={preset.name}
-                      />
-                    ))}
-                  </div>
-                  <div className="mt-1 flex items-center justify-between gap-2 border-t border-border pt-2 text-xs">
-                    <span className="text-muted-foreground">Custom:</span>
-                    <input
-                      type="color"
-                      value={layout.color}
-                      onChange={(e) => updateLayout((prev) => ({ ...prev, color: e.target.value }))}
-                      className="size-6 cursor-pointer rounded border-0 bg-transparent p-0"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Quick Presets & Nudge Controls */}
-          <div className="flex items-center gap-2">
-            {/* Presets dropdown */}
-            <div className="flex items-center gap-1">
-              <Sparkles className="size-3.5 text-primary" />
-              <select
-                aria-label="Position Presets"
-                onChange={(e) => {
-                  const preset = LAYOUT_PRESETS.find((p) => p.name === e.target.value)
-                  if (preset) {
-                    updateLayout((prev) => ({ ...prev, ...preset.layout }))
-                  }
-                }}
-                defaultValue=""
-                className="h-8 rounded-lg border border-border bg-background px-2 text-xs text-muted-foreground outline-none hover:bg-muted hover:text-foreground"
-              >
-                <option value="" disabled>
-                  Presets…
-                </option>
-                {LAYOUT_PRESETS.map((p) => (
-                  <option key={p.name} value={p.name}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Micro Nudge arrows */}
-            <div className="hidden sm:flex items-center rounded-lg border border-border bg-background p-0.5">
-              <button
-                type="button"
-                onClick={() => nudge(-0.8, 0)}
-                className="p-1.5 text-muted-foreground hover:text-foreground"
-                title="Nudge Left"
-              >
-                <ArrowLeftIcon className="size-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => nudge(0, -0.8)}
-                className="p-1.5 text-muted-foreground hover:text-foreground"
-                title="Nudge Up"
-              >
-                <ArrowUp className="size-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => nudge(0, 0.8)}
-                className="p-1.5 text-muted-foreground hover:text-foreground"
-                title="Nudge Down"
-              >
-                <ArrowDown className="size-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => nudge(0.8, 0)}
-                className="p-1.5 text-muted-foreground hover:text-foreground"
-                title="Nudge Right"
-              >
-                <ArrowRightIcon className="size-3" />
-              </button>
-            </div>
-
-            {/* Saved indicator */}
-            {savedStatus === "saving" && (
-              <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                <Loader2 className="size-3 animate-spin" /> Saving…
-              </span>
-            )}
-            {savedStatus === "saved" && (
-              <span className="flex items-center gap-1 text-[11px] font-medium text-success">
-                <Check className="size-3" /> Saved
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Interactive Certificate Canvas Stage */}
-      <div
-        ref={containerRef}
-        onPointerDown={handlePointerDown}
-        style={{ aspectRatio }}
-        className={cn(
-          "group/stage relative w-full overflow-hidden rounded-xl border border-border/70 bg-card shadow-lg select-none",
-          allowCustomization && "cursor-crosshair"
-        )}
-      >
-        {/* Native HTML5 Canvas rendered directly from PDF (zero browser toolbar, 1:1 pixel coords) */}
-        <canvas
-          ref={canvasRef}
-          className="pointer-events-none block size-full"
-          aria-label={`${fileName ?? "Custom PDF"} background`}
-        />
-
-        {/* Loading overlay while rendering PDF to canvas */}
-        {renderingCanvas && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-card/85 backdrop-blur-xs">
-            <Loader2 className="size-6 animate-spin text-primary" />
-            <span className="text-xs text-muted-foreground font-medium">Loading certificate preview…</span>
-          </div>
-        )}
-
-        {/* Dynamic Drag Crosshairs (Active while dragging) */}
-        {isDragging && (
-          <>
-            <div
-              className="pointer-events-none absolute inset-x-0 border-t border-dashed border-primary/60"
-              style={{ top: `${layout.yPercent}%` }}
-            />
-            <div
-              className="pointer-events-none absolute inset-y-0 border-l border-dashed border-primary/60"
-              style={{ left: `${layout.xPercent}%` }}
-            />
-          </>
-        )}
-
-        {/* Interactive Recipient Name Element */}
-        <div
-          className={cn(
-            "group/element absolute transition-all duration-75",
-            isDragging ? "cursor-grabbing opacity-90 scale-[1.02]" : "cursor-grab hover:scale-[1.01]"
-          )}
-          style={{
-            left: `${layout.xPercent}%`,
-            top: `${layout.yPercent}%`,
-            transform: transformStyle,
+      <div className="bg-[#edf0f8] p-3 sm:p-5">
+        <div ref={stageRef} style={{ aspectRatio: dimensions.width / dimensions.height }}
+          className="relative mx-auto w-full max-w-3xl overflow-hidden rounded-md bg-white shadow-lg"
+          onPointerDown={(event) => {
+            if (renderStatus !== "ready" || !layoutLoaded || event.button !== 0) return
+            const draggingName = (event.target as HTMLElement).closest("[data-preview-name]")
+            pointerMode.current = event.pointerType === "touch" && !draggingName ? "tap" : "move"
+            event.currentTarget.setPointerCapture(event.pointerId)
+            if (pointerMode.current === "move") {
+              setDragging(true)
+              if (!draggingName) placeName(event)
+            }
           }}
-        >
-          <div
-            className={cn(
-              "relative rounded px-3 py-1 transition-all",
-              allowCustomization &&
-                "border-2 border-dashed border-transparent hover:border-primary/50 group-hover/element:bg-primary/5 group-hover/element:border-primary/60",
-              isDragging && "border-primary bg-primary/10 shadow-lg"
-            )}
-          >
-            {/* Visual Drag Handle & Coords Tooltip */}
-            {allowCustomization && (
-              <div className="absolute -top-7 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full bg-neutral-900/90 px-2 py-0.5 text-[10px] font-mono text-white opacity-0 shadow-md backdrop-blur transition-opacity group-hover/element:opacity-100 group-hover/stage:opacity-100">
-                <Move className="size-2.5" />
-                <span>
-                  X: {layout.xPercent}% · Y: {layout.yPercent}%
-                </span>
-              </div>
-            )}
-
-            {/* Rendered Recipient Text */}
-            <p
+          onPointerMove={(event) => {
+            if (pointerMode.current === "move" && event.currentTarget.hasPointerCapture(event.pointerId)) placeName(event)
+          }}
+          onPointerUp={(event) => { if (pointerMode.current === "tap") placeName(event) }}
+          onLostPointerCapture={() => { pointerMode.current = null; setDragging(false) }}>
+          <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 block size-full" aria-label="Uploaded certificate background" />
+          {renderStatus === "loading" && <div role="status" className="absolute inset-0 grid place-content-center justify-items-center gap-2 text-xs font-semibold text-muted-foreground"><LoaderCircle className="size-5 animate-spin motion-reduce:animate-none" /> Loading preview…</div>}
+          {renderStatus === "error" && <div role="alert" className="absolute inset-0 grid place-content-center px-4 text-center text-sm font-bold text-destructive">Preview unavailable. Try uploading the template again.</div>}
+          {renderStatus === "ready" && <>
+            {dragging && <div className="pointer-events-none absolute inset-x-0 border-t border-dashed border-primary/55" style={{ top: `${layout.yPercent}%` }} aria-hidden="true" />}
+            <span data-preview-name className="absolute touch-none cursor-grab rounded px-0.5 whitespace-nowrap select-none hover:outline-1 hover:outline-primary/60 active:cursor-grabbing"
               style={{
-                fontFamily: layout.fontFamily,
-                fontSize: `${displayFontPt * pxPerPt}px`,
-                fontWeight: layout.fontWeight === "bold" ? 700 : 400,
-                color: layout.color,
-                textAlign: layout.textAlign,
-                lineHeight: 1.15,
-                textShadow: "0 1px 2px rgba(255,255,255,0.7)",
-              }}
-              className="whitespace-nowrap select-none tracking-tight"
-            >
-              {sampleName}
-            </p>
-
-            {!fit && (
-              <p className="mt-1 text-[11px] font-medium text-destructive">
-                No free space for this name here. Move it or shorten it.
-              </p>
-            )}
-
-            {sampleEvent && (
-              <p
-                style={{
-                  fontFamily: layout.fontFamily,
-                  textAlign: layout.textAlign,
-                }}
-                className="mt-0.5 text-xs font-medium text-slate-800/80 drop-shadow-sm"
-              >
-                {sampleEvent}
-              </p>
-            )}
-          </div>
+                left: `${layout.xPercent}%`, top: `${layout.yPercent}%`, transform: `translate(${anchor}%, -50%)`,
+                fontFamily, fontSize: `${(fit?.fontPt ?? 10) * canvasScale}px`, fontWeight: layout.fontWeight, color: layout.color,
+                outline: fit ? undefined : "2px solid var(--destructive)",
+              }}>{displayedName}</span>
+            <div aria-hidden="true" className="pointer-events-none absolute bg-white" style={{
+              left: `${(dimensions.width - 119) * canvasScale}px`, top: `${(dimensions.height - 119) * canvasScale}px`,
+              width: `${Math.max(0, Math.min(75, dimensions.height - 130) + 8) * canvasScale}px`, padding: `${4 * canvasScale}px`,
+            }}><img src="/certificate/qr-code.png" alt="" className="aspect-square w-full" /></div>
+          </>}
         </div>
-
-        {/* Informative helper pill at bottom */}
-        {allowCustomization && (
-          <div className="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full border border-border/60 bg-background/85 px-3 py-1 text-[11px] font-medium text-muted-foreground shadow-sm backdrop-blur">
-            💡 Click and drag the recipient name to position it anywhere on your certificate
-          </div>
-        )}
       </div>
-
-      <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
-        <span className="truncate">{fileName}</span>
-        <span className="font-mono text-[11px]">
-          Target: {layout.fontFamily} · {layout.fontSize}pt · {layout.textAlign} · {layout.xPercent}%,{" "}
-          {layout.yPercent}%
-        </span>
+      <p className="border-t border-border px-4 py-3 text-sm leading-relaxed text-muted-foreground sm:px-5">Tap the certificate or drag the sample name to move it. Use the arrows for small adjustments.</p>
+      {layoutLoaded && renderStatus === "ready" && !fit && <p role="alert" className="px-4 pb-3 text-sm text-destructive">Move the name to open space or choose a shorter sample name.</p>}
+    </section>
+    <fieldset disabled={!layoutLoaded} className="staff-editor-tools staff-panel p-4">
+      <h2 className="text-sm font-extrabold">Name placement</h2>
+      <div className="mt-3 grid min-w-0 grid-cols-1 gap-3 min-[440px]:grid-cols-2">
+        <label className="staff-editor-field min-w-0 text-sm font-bold">
+          Sample name
+          <input type="text" maxLength={200} value={sampleName} placeholder="Alex Morgan" onChange={(event) => setSampleName(event.target.value)}
+            className="mt-1 block min-h-10 w-full rounded-md border border-input bg-card px-2 text-base font-medium" />
+        </label>
+        <label className="staff-editor-field min-w-0 text-xs font-bold">
+          Font
+          <select aria-label="Font family" className="mt-1 block min-h-10 w-full rounded-md border border-input bg-card px-2 text-base font-medium sm:text-xs"
+            value={layout.fontFamily} onChange={(event) => update({ fontFamily: event.target.value })}>
+            {AVAILABLE_FONTS.map((font) => <option key={font.id} value={font.id}>{font.id}</option>)}
+          </select>
+        </label>
+        <div className="staff-editor-field flex min-w-0 flex-wrap items-center gap-1" aria-label="Font size and weight" role="group">
+          <Button type="button" variant="outline" size="icon-sm" aria-label="Decrease font size" disabled={layout.fontSize <= 14} onClick={() => update({ fontSize: Math.max(14, layout.fontSize - 2) })}><Minus /></Button>
+          <output className="min-w-11 text-center text-xs font-bold tabular-nums">{layout.fontSize} pt</output>
+          <Button type="button" variant="outline" size="icon-sm" aria-label="Increase font size" disabled={layout.fontSize >= 72} onClick={() => update({ fontSize: Math.min(72, layout.fontSize + 2) })}><Plus /></Button>
+          <Button type="button" variant={layout.fontWeight === "bold" ? "secondary" : "outline"} size="icon-sm" aria-label="Bold" aria-pressed={layout.fontWeight === "bold"} onClick={() => update({ fontWeight: layout.fontWeight === "bold" ? "normal" : "bold" })}><Bold /></Button>
+        </div>
+        {fontStatus === "unavailable" && <p role="alert" className="staff-editor-field text-xs leading-relaxed text-destructive">Times New Roman is unavailable on this server. Choose another font to continue.</p>}
+        <div className="staff-editor-field flex flex-wrap gap-1" aria-label="Text alignment" role="group">
+          {alignmentOptions.map(({ value, label, icon: Icon }) => <Button key={value} type="button" size="icon-sm" variant={layout.textAlign === value ? "secondary" : "outline"}
+            aria-label={label} aria-pressed={layout.textAlign === value} onClick={() => update({ textAlign: value })}><Icon /></Button>)}
+        </div>
+        <div className="staff-editor-field flex min-w-0 flex-wrap items-center gap-1.5" aria-label="Text color" role="group">
+          {COLOR_PRESETS.map(({ name, hex }) => <button type="button" key={hex} aria-label={name} aria-pressed={layout.color === hex}
+            onClick={() => update({ color: hex })} className={cn("staff-color-chip grid size-8 place-items-center rounded-full", layout.color === hex && "ring-1 ring-primary")}
+            ><span aria-hidden="true" className="size-4 rounded-full border border-black/20" style={{ backgroundColor: hex }} /></button>)}
+          <input type="color" aria-label="Custom text color" value={layout.color} onChange={(event) => update({ color: event.target.value })}
+            className="size-8 rounded-md border border-input bg-card p-1" />
+        </div>
+        <label className="staff-editor-field min-w-0 text-xs font-bold">
+          Placement preset
+          <select defaultValue="" className="mt-1 block min-h-10 w-full min-w-0 rounded-md border border-input bg-card px-2 text-base font-medium sm:text-xs" onChange={(event) => {
+            const preset = LAYOUT_PRESETS.find(({ name }) => name === event.target.value)
+            if (preset) update(preset.layout)
+            event.target.value = ""
+          }}>
+            <option value="" disabled>Choose a preset</option>
+            {LAYOUT_PRESETS.map(({ name }) => <option key={name}>{name}</option>)}
+          </select>
+        </label>
+        <div className="staff-editor-field flex flex-wrap items-center gap-1" aria-label="Adjust name position" role="group">
+          {directions.map(({ x, y, label, icon: Icon }) => <Button key={label} type="button" variant="outline" size="icon-sm" aria-label={label} onClick={() =>
+            update({ xPercent: position(layoutRef.current.xPercent + x), yPercent: position(layoutRef.current.yPercent + y) })
+          }><Icon /></Button>)}
+        </div>
+        <Button type="button" variant="ghost" className="staff-editor-field justify-start text-xs" onClick={() => update(DEFAULT_TEMPLATE_LAYOUT)}><RotateCcw data-icon="inline-start" /> Reset placement</Button>
       </div>
-    </div>
-  )
+    </fieldset>
+  </div>
 }

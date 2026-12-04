@@ -1,28 +1,20 @@
 "use client"
 
 import Link from "next/link"
-import { Suspense, useState, useEffect } from "react"
+import { Suspense, useCallback, useState, useEffect } from "react"
 import { useParams, useSearchParams, useRouter } from "next/navigation"
-import { ArrowLeft, Loader2, Send, Sheet, FileSpreadsheet, UserPlus } from "lucide-react"
+import { Award, Loader2, Send, Sheet, FileSpreadsheet, UserPlus } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/dashboard/app-shell"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { WorkspaceBack, WorkspaceHeading } from "@/components/dashboard/workspace-heading"
 import { Checkbox } from "@/components/ui/checkbox"
 import { FieldLabel } from "@/components/ui/field"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { CsvDropzone, type ParsedRecipient } from "@/components/issue/csv-dropzone"
 import { ManualRecipients } from "@/components/issue/manual-recipients"
 import { GoogleSheetsPanel } from "@/components/issue/google-sheets-panel"
-import { parseNameColor } from "@/components/template/name-color-picker"
-import { credentialTemplates } from "@/lib/templates"
+import { AVAILABLE_FONTS, normalizeTemplateId, type TemplateLayoutConfig } from "@/lib/template-layout"
 
 interface Recipient {
   name: string
@@ -34,13 +26,13 @@ function IssueContent() {
   const searchParams = useSearchParams()
   const router = useRouter()
   const customTemplateKey = searchParams.get("custom") === "1" ? searchParams.get("customKey") : null
-  const customTemplateId = customTemplateKey
-    ? `custom-${customTemplateKey.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "")}`
-    : null
-  const defaultTemplate = customTemplateId ?? searchParams.get("template") ?? credentialTemplates[0].id
-  const nameColor = parseNameColor(searchParams.get("nameColor"))
-  const [templateId, setTemplateId] = useState(defaultTemplate)
-  const [eventCustomTemplate, setEventCustomTemplate] = useState<string | null>(null)
+  const queryTemplate = searchParams.get("template")
+  const customTemplateId = queryTemplate?.startsWith("custom-") ? queryTemplate : customTemplateKey ? normalizeTemplateId(customTemplateKey) : null
+  const [templateId, setTemplateId] = useState(customTemplateId ?? "")
+  const [layout, setLayout] = useState<TemplateLayoutConfig | null>(null)
+  const [timesUnavailable, setTimesUnavailable] = useState(false)
+  const [eventLoaded, setEventLoaded] = useState(false)
+  const [formError, setFormError] = useState("")
   const [consent, setConsent] = useState(false)
   const [recipientsValid, setRecipientsValid] = useState(false)
   const [manualRecipients, setManualRecipients] = useState<Recipient[]>([])
@@ -56,31 +48,60 @@ function IssueContent() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data?.eventName) setEventName(data.eventName)
-        if (data?.templateId) {
-          setTemplateId((prev) => (prev === credentialTemplates[0].id ? data.templateId : prev))
-          if (typeof data.templateId === "string" && data.templateId.startsWith("custom-")) {
-            setEventCustomTemplate(data.templateId)
-          }
+        if (typeof data?.templateId === "string" && data.templateId.startsWith("custom-")) {
+          setTemplateId((prev) => prev || data.templateId)
         }
       })
       .catch(() => {})
+      .finally(() => setEventLoaded(true))
   }, [params.id])
 
-  const activeRecipientCount = mode === "manual" ? manualRecipients.filter((r) => r.name.trim()).length : csvRecipients.length
-  const canSubmit = consent && !submitting && (
-    (mode === "manual" && recipientsValid && manualRecipients.length > 0) ||
-    (mode === "csv" && csvRecipients.length > 0)
-  )
+  useEffect(() => {
+    if (!templateId) return
+    let active = true
+    fetch(`/api/templates/layout?templateKey=${encodeURIComponent(templateId)}`)
+      .then((res) => res.ok ? res.json() : null)
+      .then((saved: TemplateLayoutConfig | null) => {
+        if (!active) return
+        try {
+          const cached = customTemplateKey && localStorage.getItem(`certificate-layout:${customTemplateKey}`)
+          if (cached) saved = JSON.parse(cached) as TemplateLayoutConfig
+        } catch {}
+        setLayout(saved)
+      })
+      .catch(() => { if (active) setLayout(null) })
+    return () => { active = false }
+  }, [templateId, customTemplateKey])
+
+  useEffect(() => {
+    if (layout?.fontFamily !== "Times New Roman") { setTimesUnavailable(false); return }
+    let active = true
+    fetch(`/api/templates/times-font?weight=${layout.fontWeight === "bold" ? "bold" : "regular"}`)
+      .then((res) => { if (active) setTimesUnavailable(!res.ok) })
+      .catch(() => { if (active) setTimesUnavailable(true) })
+    return () => { active = false }
+  }, [layout?.fontFamily, layout?.fontWeight])
+
+  const base = `/events/${encodeURIComponent(params.id)}`
+  const activeRecipientCount = mode === "manual" ? manualRecipients.filter((row) => row.name.trim()).length : mode === "csv" ? csvRecipients.length : 0
+  const canSubmit = templateId.startsWith("custom-") && Boolean(layout) && !timesUnavailable && consent && !submitting &&
+    activeRecipientCount > 0 && activeRecipientCount <= 100 && (mode === "csv" || recipientsValid)
+  const updateManual = useCallback((valid: boolean, rows: Recipient[]) => {
+    setRecipientsValid(valid)
+    setManualRecipients(rows)
+  }, [])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (!canSubmit) return
     setSubmitting(true)
+    setFormError("")
 
     try {
       let recipients: Recipient[] = []
-
+      if (!layout) throw new Error("The template layout could not be loaded.")
       if (mode === "manual") {
-        recipients = manualRecipients.filter((r) => r.name.trim())
+        recipients = manualRecipients.filter((row) => row.name.trim()).map((row) => ({ name: row.name.trim(), email: row.email?.trim() || undefined }))
       } else if (mode === "csv") {
         recipients = csvRecipients
       }
@@ -89,6 +110,16 @@ function IssueContent() {
         toast.error("No recipients", { description: "Add or upload at least one recipient before issuing." })
         setSubmitting(false)
         return
+      }
+
+      const saveLayout = await fetch("/api/templates/layout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ templateKey: templateId, layout }),
+      })
+      if (!saveLayout.ok) throw new Error("Could not save the certificate layout.")
+      if (customTemplateKey) {
+        try { localStorage.setItem(`certificate-layout:${customTemplateKey}`, JSON.stringify(layout)) } catch {}
       }
 
       if (recipients.length === 1) {
@@ -101,7 +132,7 @@ function IssueContent() {
             eventId: params.id,
             eventName: eventName,
             templateId,
-            nameColor,
+            layout,
           }),
         })
         if (!res.ok) {
@@ -124,7 +155,7 @@ function IssueContent() {
             eventId: params.id,
             eventName: eventName,
             templateId,
-            nameColor,
+            layout,
           }),
         })
         if (!res.ok) {
@@ -137,136 +168,95 @@ function IssueContent() {
         }
         const results = await res.json()
         const succeeded = results.filter((r: any) => r.success).length
-        toast.success("Batch Issuance Complete", {
-          description: `Successfully issued ${succeeded} of ${recipients.length} certificates.`,
-        })
+        const firstError = results.find((r: any) => !r.success)?.error
+        if (succeeded === 0) throw new Error(firstError || "No certificates were issued.")
+        if (succeeded < recipients.length) {
+          toast.warning("Some certificates could not be issued", { description: `Issued ${succeeded} of ${recipients.length}. ${firstError || ""}` })
+        } else {
+          toast.success("Batch Issuance Complete", { description: `Successfully issued ${succeeded} of ${recipients.length} certificates.` })
+        }
       }
 
-      router.push(`/events/${params.id}`)
-    } catch (err: any) {
-      toast.error("Issuance failed", {
-        description: err.message || "Something went wrong. Please check your data.",
-      })
+      router.push(base)
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "Could not issue certificates. Try again.")
       setSubmitting(false)
     }
   }
 
   return (
     <AppShell>
-      <Link
-        href={`/events/${params.id}`}
-        className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <ArrowLeft className="size-4" />
-        Back to event
-      </Link>
-
-      <div className="mb-8 flex flex-col gap-1.5">
-        <h1 className="font-serif text-2xl font-semibold text-foreground sm:text-3xl">Issue Credentials</h1>
-        <p className="max-w-xl text-sm text-muted-foreground">
-          Issue verified certificates for <strong className="text-foreground">{eventName}</strong>. Enter recipients manually or drop a CSV file with your recipient list.
-        </p>
-      </div>
-
-      <form onSubmit={handleSubmit} className="flex flex-col gap-8">
-        <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
-          <Tabs value={mode} onValueChange={(v) => setMode(String(v))}>
-            <TabsList>
-              <TabsTrigger value="manual">
-                <UserPlus data-icon="inline-start" />
-                Manual Entry
+      <WorkspaceHeading title="Issue certificates" description={eventLoaded ? <>Add recipients for <strong className="text-foreground">{eventName}</strong>, then review before issuing.</> : "Loading event details…"}>
+        <WorkspaceBack href={base}>Back to event</WorkspaceBack>
+      </WorkspaceHeading>
+      <form onSubmit={handleSubmit} className="staff-issue-grid grid min-w-0 gap-4">
+        <section aria-labelledby="recipients-heading" className="staff-panel min-w-0 p-3 min-[360px]:p-4 sm:p-5">
+          <h2 id="recipients-heading" className="text-lg font-extrabold tracking-tight">Recipients</h2>
+          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">Enter names by hand or import a roster of up to 100 recipients.</p>
+          <Tabs value={mode} onValueChange={(value) => setMode(String(value))} className="mt-4">
+            <TabsList className="grid h-auto! w-full grid-cols-3 items-stretch justify-items-stretch">
+              <TabsTrigger className="min-h-11 min-w-0 flex-col gap-0.5 text-[11px] whitespace-normal sm:flex-row sm:gap-1.5 sm:text-xs" value="manual">
+                <UserPlus aria-hidden="true" /> Manual
               </TabsTrigger>
-              <TabsTrigger value="csv">
-                <FileSpreadsheet data-icon="inline-start" />
-                Upload CSV ({csvRecipients.length})
+              <TabsTrigger className="min-h-11 min-w-0 flex-col gap-0.5 text-[11px] whitespace-normal sm:flex-row sm:gap-1.5 sm:text-xs" value="csv">
+                <FileSpreadsheet aria-hidden="true" /> Import CSV
               </TabsTrigger>
-              <TabsTrigger value="sheets">
-                <Sheet data-icon="inline-start" />
-                Google Sheets
+              <TabsTrigger className="min-h-11 min-w-0 flex-col gap-0.5 text-[11px] whitespace-normal sm:flex-row sm:gap-1.5 sm:text-xs" value="sheets">
+                <Sheet aria-hidden="true" /> Google Sheets
               </TabsTrigger>
             </TabsList>
-            <TabsContent value="manual" className="mt-5">
-              <ManualRecipients
-                onChange={(valid, recs) => {
-                  setRecipientsValid(valid)
-                  setManualRecipients(recs)
-                }}
-              />
+            <TabsContent value="manual" keepMounted className="mt-3"><fieldset disabled={mode !== "manual" || submitting}><ManualRecipients onChange={updateManual} /></fieldset></TabsContent>
+            <TabsContent value="csv" keepMounted className="mt-3">
+              <CsvDropzone onFileAccepted={(_file, rows) => setCsvRecipients(rows)} onReset={() => setCsvRecipients([])} />
             </TabsContent>
-            <TabsContent value="csv" className="mt-5">
-              <CsvDropzone
-                onFileAccepted={(_file, recs) => setCsvRecipients(recs)}
-                onReset={() => setCsvRecipients([])}
-              />
-            </TabsContent>
-            <TabsContent value="sheets" className="mt-5">
-              <GoogleSheetsPanel />
-            </TabsContent>
+            <TabsContent value="sheets" className="mt-3"><GoogleSheetsPanel onUploadCsv={() => setMode("csv")} /></TabsContent>
           </Tabs>
-        </div>
+          {activeRecipientCount > 100 && <p role="alert" className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive">This batch contains more than 100 recipients. Reduce the list before issuing.</p>}
+        </section>
 
-        <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
-          <FieldLabel htmlFor="credential-template">Certificate Design Template</FieldLabel>
-          <Select value={templateId} onValueChange={(v) => setTemplateId(String(v))}>
-            <SelectTrigger id="credential-template" className="mt-2 w-full sm:w-80">
-              <SelectValue placeholder="Select template" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {customTemplateId && (
-                  <SelectItem value={customTemplateId}>Uploaded PDF template</SelectItem>
-                )}
-                {eventCustomTemplate && eventCustomTemplate !== customTemplateId && (
-                  <SelectItem value={eventCustomTemplate}>Assigned PDF template ({eventCustomTemplate})</SelectItem>
-                )}
-                {credentialTemplates.map((template) => (
-                  <SelectItem key={template.id} value={template.id}>
-                    <span
-                      className="size-2.5 rounded-full"
-                      style={{ backgroundColor: template.accent }}
-                    />
-                    {template.name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-
-
-
-          <label className="mt-5 flex items-start gap-2.5 text-sm text-foreground cursor-pointer">
-            <Checkbox checked={consent} onCheckedChange={(v) => setConsent(Boolean(v))} className="mt-0.5" />
-            <span>I confirm that these recipient records are authentic and authorized for credential issuance.</span>
-          </label>
-        </div>
-
-        <div className="flex items-center justify-end gap-3 border-t border-border/70 pt-6">
-          <Button type="button" variant="outline" render={<Link href={`/events/${params.id}`} />}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={!canSubmit}>
-            {submitting ? (
-              <>
-                <Loader2 data-icon="inline-start" className="animate-spin" />
-                Signing & Issuing…
-              </>
-            ) : (
-              <>
-                <Send data-icon="inline-start" />
-                Issue {activeRecipientCount > 0 ? `${activeRecipientCount} ` : ""}Credentials
-              </>
-            )}
-          </Button>
-        </div>
+        <section aria-labelledby="review-heading" className="staff-panel min-w-0 self-start">
+          <div className="border-b border-border p-4 sm:p-5">
+            <div className="mb-3 flex items-center gap-2.5">
+              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-primary"><Award className="size-4" aria-hidden="true" /></span>
+              <h2 id="review-heading" className="text-base font-extrabold">Review issuance</h2>
+            </div>
+            <dl className="rounded-lg bg-muted px-3 py-2.5">
+              <div className="flex items-center justify-between gap-2 text-sm"><dt className="font-semibold text-muted-foreground">Recipients selected</dt><dd className="font-extrabold tabular-nums">{activeRecipientCount}</dd></div>
+            </dl>
+            <div className="mt-4">
+              <p className="text-xs font-extrabold">Certificate template</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{!eventLoaded ? "Checking event template…" : templateId ? "Use the uploaded template and its saved name placement." : "Add a template before issuing."}</p>
+              {eventLoaded && <Link href={`${base}/template`} className="inline-flex min-h-10 items-center rounded-sm text-xs font-bold text-primary hover:underline">{templateId ? "Replace template" : "Upload template"}</Link>}
+            </div>
+            {layout && <div className="mt-2">
+              <FieldLabel htmlFor="issue-font">Recipient name font</FieldLabel>
+              <select id="issue-font" value={layout.fontFamily} onChange={(event) => setLayout({ ...layout, fontFamily: event.target.value })}
+                className="mt-2 block min-h-11 w-full rounded-lg border border-input bg-card px-2 text-base sm:text-sm">
+                {AVAILABLE_FONTS.map((font) => <option key={font.id} value={font.id}>{font.id}</option>)}
+              </select>
+              {timesUnavailable && <p role="alert" className="mt-2 text-xs text-destructive">Times New Roman is unavailable. Choose another font to issue these certificates.</p>}
+            </div>}
+          </div>
+          <div className="p-4 sm:p-5">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg bg-muted px-3 py-2.5 text-xs leading-relaxed font-semibold">
+              <Checkbox checked={consent} onCheckedChange={(value) => setConsent(Boolean(value))} className="mt-0.5 shrink-0" />
+              <span>I confirm these recipients are authorized to receive a certificate.</span>
+            </label>
+            {formError && <p role="alert" className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{formError}</p>}
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <Link href={base} className={buttonVariants({ variant: "outline" })}>Cancel</Link>
+              <Button type="submit" disabled={!canSubmit}>
+                {submitting ? <><Loader2 data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> Signing…</> :
+                  <><Send data-icon="inline-start" /> {activeRecipientCount === 1 ? "Issue 1 certificate" : activeRecipientCount > 1 ? `Issue ${activeRecipientCount} certificates` : "Issue certificates"}</>}
+              </Button>
+            </div>
+          </div>
+        </section>
       </form>
     </AppShell>
   )
 }
 
 export default function IssuePage() {
-  return (
-    <Suspense>
-      <IssueContent />
-    </Suspense>
-  )
+  return <Suspense fallback={<AppShell><WorkspaceHeading title="Issue certificates" description="Loading event details…" /></AppShell>}><IssueContent /></Suspense>
 }

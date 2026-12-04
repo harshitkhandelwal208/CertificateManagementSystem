@@ -1,137 +1,45 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { ShieldCheck, Loader2, FileCheck2, AlertCircle } from "lucide-react"
 import { loadPdfJs } from "@/lib/pdfjs-loader"
-import { CertificatePreview } from "@/components/certificate-preview"
-import type { CredentialTemplate } from "@/lib/templates"
 
 interface TamperProofCertificateViewerProps {
   pdfUrl: string
-  publicId: string
-  certificateNumber: string
   participantName: string
-  eventName: string
-  issueDate: string
-  template: CredentialTemplate
-  isCustomTemplate: boolean
 }
 
-export function TamperProofCertificateViewer({
-  pdfUrl,
-  publicId,
-  certificateNumber,
-  participantName,
-  eventName,
-  issueDate,
-  template,
-  isCustomTemplate,
-}: TamperProofCertificateViewerProps) {
+export function TamperProofCertificateViewer({ pdfUrl, participantName }: TamperProofCertificateViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const [loading, setLoading] = useState<boolean>(true)
-  const [error, setError] = useState<boolean>(false)
-  const [aspectRatio, setAspectRatio] = useState<number>(1.414)
+  const [state, setState] = useState<"loading" | "ready" | "unavailable">("loading")
 
   useEffect(() => {
-    if (!isCustomTemplate) {
-      setLoading(false)
-      return
-    }
-
     let active = true
-    setLoading(true)
-    setError(false)
-
-    loadPdfJs()
-      .then(async (pdfjs) => {
-        if (!active) return
-        const loadingTask = pdfjs.getDocument(pdfUrl)
-        const pdf = await loadingTask.promise
-        if (!active) return
-
-        const page = await pdf.getPage(1)
-        if (!active) return
-
-        const baseViewport = page.getViewport({ scale: 1.0 })
-        const ratio = baseViewport.width / baseViewport.height
-        setAspectRatio(ratio)
-
-        const canvas = canvasRef.current
-        if (!canvas) return
-
-        const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1
-        const scale = Math.max(2.0, dpr * 1.5)
-        const viewport = page.getViewport({ scale })
-
-        canvas.width = viewport.width
-        canvas.height = viewport.height
-
-        const ctx = canvas.getContext("2d")
-        if (!ctx) return
-
-        const renderTask = page.render({
-          canvasContext: ctx,
-          viewport,
-        })
-
-        await renderTask.promise
-        if (active) setLoading(false)
-      })
-      .catch((err) => {
-        console.error("Tamper-proof certificate render error:", err)
-        if (active) {
-          setError(true)
-          setLoading(false)
-        }
-      })
-
-    return () => {
-      active = false
-    }
-  }, [pdfUrl, isCustomTemplate])
-
-  // If built-in template or error loading custom PDF, render standard clean CertificatePreview
-  if (!isCustomTemplate || error) {
-    return (
-      <div className="relative w-full">
-        <CertificatePreview
-          template={template}
-          recipientName={participantName}
-          eventName={eventName}
-          issueDate={issueDate}
-          credentialId={publicId}
-        />
-        {error && (
-          <p className="mt-2 text-center text-xs text-muted-foreground">
-            Displaying cryptographic verification preview. You can also download the signed PDF.
-          </p>
-        )}
-      </div>
-    )
-  }
+    let dispose: (() => void) | undefined
+    setState("loading")
+    loadPdfJs().then(async (pdfjs) => {
+      if (!active) return
+      const task = pdfjs.getDocument({ url: pdfUrl, enableXfa: false })
+      dispose = () => { void task.destroy().catch(() => {}) }
+      const pdf = await task.promise
+      const page = await pdf.getPage(1)
+      const canvas = canvasRef.current
+      if (!canvas || !active) return
+      const bounds = page.getViewport({ scale: 1 })
+      const viewport = page.getViewport({ scale: 1800 / Math.max(bounds.width, bounds.height) })
+      canvas.width = Math.ceil(viewport.width)
+      canvas.height = Math.ceil(viewport.height)
+      await page.render({ canvas, viewport }).promise
+      if (active) setState("ready")
+    }).catch(() => { if (active) setState("unavailable") })
+    return () => { active = false; dispose?.() }
+  }, [pdfUrl])
 
   return (
-    <div
-      className="relative w-full overflow-hidden rounded-xl border border-border/70 bg-card shadow-2xl select-none"
-      onContextMenu={(e) => e.preventDefault()}
-      style={{
-        aspectRatio: `${aspectRatio}`,
-      }}
-    >
-      {/* Loading Skeleton */}
-      {loading && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-neutral-900/90 text-neutral-300">
-          <Loader2 className="size-7 animate-spin text-primary" />
-          <p className="text-xs font-medium tracking-wide">Rendering verified cryptographic document…</p>
-        </div>
-      )}
-
-      {/* Tamper-Proof Canvas */}
-      <canvas
-        ref={canvasRef}
-        className="pointer-events-none block h-full w-full object-contain"
-        aria-label={`Official certificate for ${participantName}`}
-      />
+    <div className="w-full">
+      <canvas ref={canvasRef} role="img" aria-label={`Issued certificate for ${participantName}`}
+        hidden={state !== "ready"} className="h-auto w-full rounded-xl border border-border" />
+      {state === "loading" && <p role="status" className="py-12 text-center text-sm text-muted-foreground">Loading certificate preview…</p>}
+      {state === "unavailable" && <p role="status" className="py-8 text-center text-sm text-muted-foreground">Preview unavailable. Use Download certificate to open the PDF.</p>}
     </div>
   )
 }

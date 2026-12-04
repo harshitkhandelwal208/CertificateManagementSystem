@@ -6,29 +6,14 @@ export interface CredentialTemplate {
   accentSoft: string
 }
 
-export const credentialTemplates: CredentialTemplate[] = [
-  {
-    id: 'default',
-    name: 'Default PDF',
-    description: 'Built-in certificate layout. The recipient name is sized to fit its slot.',
-    accent: '#5c4632',
-    accentSoft: '#ece2d2',
-  },
-]
-
-export function getTemplate(id: string): CredentialTemplate | undefined {
-  return credentialTemplates.find((t) => t.id === id)
-}
-
-/** Resolve template from ID, returning a sensible fallback when the ID doesn't match any builtin. */
+/** Metadata for uploaded PDFs and certificates issued with older template IDs. */
 export function resolveTemplate(id: string): CredentialTemplate {
-  return (
-    getTemplate(id) ?? {
-      id,
-      name: id.toLowerCase().startsWith('custom-') ? 'Custom PDF' : 'Default',
-      description: id.toLowerCase().startsWith('custom-') ? 'Custom uploaded PDF template' : '',
-      accent: id.toLowerCase().startsWith('custom-') ? '#2563eb' : '#5c4632',
-      accentSoft: id.toLowerCase().startsWith('custom-') ? '#dbeafe' : '#ece2d2',
-    }
-  )
+  const uploaded = id.toLowerCase().startsWith('custom-')
+  return {
+    id,
+    name: uploaded ? 'Uploaded PDF' : 'Certificate',
+    description: uploaded ? 'Uploaded PDF template' : '',
+    accent: uploaded ? '#2563eb' : '#5c4632',
+    accentSoft: uploaded ? '#dbeafe' : '#ece2d2',
+  }
 }

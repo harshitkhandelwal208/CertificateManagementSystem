@@ -36,19 +36,40 @@ public sealed class CertificateArtifactService : IDisposable
             if (!_signingCertificate.HasPrivateKey)
                 throw new InvalidOperationException("Signing:PfxPath does not contain a private key.");
             _trustedRoot = X509Certificate2.CreateFromPem(File.ReadAllText(ResolvePath(_signing.TrustedRootPath)));
+            using var chain = new X509Chain();
+            chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+            chain.ChainPolicy.CustomTrustStore.Add(_trustedRoot);
+            if (!chain.Build(_signingCertificate))
+                throw new InvalidOperationException("The signing certificate is expired or does not chain to the configured trusted root.");
         }
     }
 
     public Task<(string ArtifactPath, string Sha256, string SignerThumbprint)> CreateAsync(CertificateRecord certificate, CancellationToken cancellationToken)
         => CreateAsync(certificate, null, cancellationToken);
 
+    public void ValidateTemplate(string templateId, TemplateLayoutDto? layout)
+    {
+        _database.RestoreTemplate(templateId);
+        var templatePath = ResolveCustomTemplatePath(templateId);
+        var savedLayout = layout is null && templatePath is not null ? ResolveCustomTemplateLayout(templateId) : null;
+        var family = layout?.FontFamily ?? savedLayout?.FontFamily ?? "Noto Sans";
+        var bold = string.Equals(layout?.FontWeight ?? savedLayout?.FontWeight ?? "bold", "bold", StringComparison.OrdinalIgnoreCase);
+        var resolver = new EmbeddedFontResolver();
+        var face = resolver.ResolveTypeface(family, bold, false)
+            ?? throw new InvalidOperationException($"Font '{family}' is unavailable.");
+        _ = resolver.GetFont(face.FaceName) ?? throw new InvalidOperationException($"Font '{family}' is unavailable.");
+    }
+
     public async Task<(string ArtifactPath, string Sha256, string SignerThumbprint)> CreateAsync(CertificateRecord certificate, TemplateLayoutDto? explicitLayout, CancellationToken cancellationToken, string? nameColor = null)
     {
+        ValidateTemplate(certificate.TemplateId, explicitLayout);
         var relative = Path.Combine("certificates", $"{certificate.PublicId}.pdf");
         var fullPath = Path.Combine(_database.DataDirectory, relative);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
         var bytes = Render(certificate, explicitLayout, nameColor);
         await File.WriteAllBytesAsync(fullPath, bytes, cancellationToken);
+        await _database.StoreFileAsync(relative, bytes, cancellationToken);
         var hash = Convert.ToHexString(SHA256.HashData(bytes));
         var thumbprint = _signingCertificate?.Thumbprint ?? "UNSIGNED";
         if (_signingCertificate is not null)
@@ -60,7 +81,9 @@ public sealed class CertificateArtifactService : IDisposable
                 DigestAlgorithm = new Oid("2.16.840.1.101.3.4.2.1")
             };
             cms.ComputeSignature(signer, silent: true);
-            await File.WriteAllBytesAsync(fullPath + ".p7s", cms.Encode(), cancellationToken);
+            var signature = cms.Encode();
+            await File.WriteAllBytesAsync(fullPath + ".p7s", signature, cancellationToken);
+            await _database.StoreFileAsync(relative + ".p7s", signature, cancellationToken);
         }
         return (relative.Replace('\\', '/'), hash, thumbprint);
     }
@@ -68,13 +91,14 @@ public sealed class CertificateArtifactService : IDisposable
     public async Task<bool> VerifyAsync(CertificateRecord certificate, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(certificate.ArtifactPath) || string.IsNullOrWhiteSpace(certificate.ArtifactSha256)) return false;
-        var pdf = await File.ReadAllBytesAsync(ResolveArtifactPath(certificate.ArtifactPath), cancellationToken);
+        var pdf = await _database.ReadFileAsync(certificate.ArtifactPath, cancellationToken);
+        if (pdf is null) return false;
         if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(certificate.ArtifactSha256), SHA256.HashData(pdf))) return false;
         if (_signingCertificate is null) return certificate.SignerThumbprint == "UNSIGNED";
-        var signaturePath = ResolveArtifactPath(certificate.ArtifactPath) + ".p7s";
-        if (!File.Exists(signaturePath)) return false;
+        var signature = await _database.ReadFileAsync(certificate.ArtifactPath + ".p7s", cancellationToken);
+        if (signature is null) return false;
         var cms = new SignedCms(new ContentInfo(pdf), detached: true);
-        cms.Decode(await File.ReadAllBytesAsync(signaturePath, cancellationToken));
+        cms.Decode(signature);
         cms.CheckSignature(verifySignatureOnly: true);
         var signer = cms.SignerInfos.Count == 1 ? cms.SignerInfos[0].Certificate : null;
         if (signer is null || !string.Equals(signer.Thumbprint, _signingCertificate.Thumbprint, StringComparison.OrdinalIgnoreCase)) return false;
@@ -189,6 +213,10 @@ public sealed class CertificateArtifactService : IDisposable
             }
         }
         gfx.DrawString("Scan to verify", new XFont("Noto Sans", 7), XBrushes.DimGray, new XRect(width - 125, height - 37, 95, 12), XStringFormats.TopCenter);
+        if (sourceDocument is not null)
+        {
+            for (var i = 1; i < sourceDocument.PageCount; i++) document.AddPage(sourceDocument.Pages[i]);
+        }
         using var stream = new MemoryStream(); document.Save(stream, false); return stream.ToArray();
     }
 
@@ -204,17 +232,6 @@ public sealed class CertificateArtifactService : IDisposable
             var stripped = "custom-" + safeId["custom-event-".Length..];
             var strippedPath = Path.Combine(_database.DataDirectory, "templates", $"{stripped}.pdf");
             if (File.Exists(strippedPath)) return strippedPath;
-        }
-
-        var fallback = Path.Combine(_database.DataDirectory, "templates", "custom-new-event.pdf");
-        if (File.Exists(fallback)) return fallback;
-
-        // Any custom pdf in data/templates
-        var templatesDir = Path.Combine(_database.DataDirectory, "templates");
-        if (Directory.Exists(templatesDir))
-        {
-            var anyPdf = Directory.GetFiles(templatesDir, "custom-*.pdf").FirstOrDefault();
-            if (anyPdf is not null) return anyPdf;
         }
 
         throw new FileNotFoundException("Custom PDF template was not found.", path);
@@ -235,15 +252,7 @@ public sealed class CertificateArtifactService : IDisposable
             }
             if (!File.Exists(path))
             {
-                var fallback = Path.Combine(_database.DataDirectory, "templates", "custom-new-event.json");
-                if (File.Exists(fallback)) path = fallback;
-                else
-                {
-                    var templatesDir = Path.Combine(_database.DataDirectory, "templates");
-                    var anyJson = Directory.Exists(templatesDir) ? Directory.GetFiles(templatesDir, "custom-*.json").FirstOrDefault() : null;
-                    if (anyJson is not null) path = anyJson;
-                    else return null;
-                }
+                return null;
             }
         }
         try

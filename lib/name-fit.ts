@@ -28,8 +28,6 @@ export function qrZone(pageWidth: number, pageHeight: number): Box {
 
 export interface NameFitInput {
   text: string
-  fontFamily: string
-  bold: boolean
   maxFontPt: number
   anchorX: number
   anchorY: number

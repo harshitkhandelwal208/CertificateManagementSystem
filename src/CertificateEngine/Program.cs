@@ -6,14 +6,14 @@ using CertificateEngine.Infrastructure.Delivery;
 using CertificateEngine.Infrastructure.Audit;
 using CertificateEngine.Infrastructure.Persistence;
 using CertificateEngine.Infrastructure.Sheets;
-using CertificateEngine.Infrastructure.Auth;
 using Microsoft.Extensions.Options;
 using System.Net;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration
     .AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.json"), optional: true)
-    .AddJsonFile(Path.Combine(Directory.GetCurrentDirectory(), "src/CertificateEngine/appsettings.json"), optional: true);
+    .AddJsonFile(Path.Combine(Directory.GetCurrentDirectory(), "src/CertificateEngine/appsettings.json"), optional: true)
+    .AddEnvironmentVariables();
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
@@ -40,6 +40,18 @@ builder.Services.AddCertificateDelivery(builder.Configuration);
 var app = builder.Build();
 app.UseCors();
 await app.Services.GetRequiredService<CertificateDatabase>().InitializeAsync(CancellationToken.None);
+
+if (args.Length > 0 && args[0] == "initialize")
+{
+    if (app.Services.GetRequiredService<CertificateDatabase>().IsPostgres)
+    {
+        if (!app.Services.GetRequiredService<IOptions<SigningOptions>>().Value.Enabled)
+            throw new InvalidOperationException("Certificate signing must be enabled for PostgreSQL deployments.");
+        // Fail startup before the public gateway accepts requests if keys are absent or invalid.
+        _ = app.Services.GetRequiredService<CertificateArtifactService>();
+    }
+    return 0;
+}
 
 if (args.Length > 0 && (args[0] == "issue" || args[0] == "issue-batch"))
 {
@@ -89,6 +101,13 @@ if (args.Length > 0 && (args[0] == "issue" || args[0] == "issue-batch"))
         if (!string.IsNullOrWhiteSpace(body.TemplateId))
         {
             eventOptions.TemplateId = body.TemplateId.Trim();
+        }
+
+        try { artifacts.ValidateTemplate(eventOptions.TemplateId, body.Layout); }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
         }
 
         var sourceId = Guid.NewGuid().ToString("N");
@@ -149,6 +168,13 @@ if (args.Length > 0 && (args[0] == "issue" || args[0] == "issue-batch"))
             eventOptions.TemplateId = body.TemplateId.Trim();
         }
 
+        try { artifacts.ValidateTemplate(eventOptions.TemplateId, body.Layout); }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+
         var results = new List<object>();
         foreach (var recipient in body.Recipients)
         {
@@ -185,7 +211,7 @@ if (args.Length > 0 && (args[0] == "issue" || args[0] == "issue-batch"))
                 {
                     recipientName = recipient.Name,
                     status = "Failed",
-                    error = ex.Message
+                    error = RecipientIssueError(ex)
                 });
             }
         }
@@ -199,6 +225,13 @@ if (args.Length > 0 && (args[0] == "issue" || args[0] == "issue-batch"))
         Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(response));
         return 0;
     }
+}
+
+string RecipientIssueError(Exception error)
+{
+    if (error is NameFitException) return error.Message;
+    Console.Error.WriteLine($"A certificate was not issued ({error.GetType().Name}).");
+    return "Could not issue this certificate.";
 }
 
 bool Authorized(HttpRequest request, IOptions<PlatformOptions> options) => request.Headers.TryGetValue("X-Api-Key", out var key) && key.Count == 1 && string.Equals(key[0], options.Value.InternalApiKey, StringComparison.Ordinal);
@@ -264,10 +297,8 @@ app.MapGet("/manage/certificates/{publicId}/download", async (string publicId, H
     if (!ManagementAuthorized(context, options)) return Results.Unauthorized();
     var certificate = await repository.FindByPublicIdAsync(publicId, ct);
     if (certificate?.ArtifactPath is not { Length: > 0 } artifactPath) return Results.NotFound();
-    var root = Path.GetFullPath(database.DataDirectory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-    var file = Path.GetFullPath(Path.Combine(root, artifactPath.Replace('/', Path.DirectorySeparatorChar)));
-    if (!file.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(file)) return Results.NotFound();
-    return Results.File(file, "application/pdf", $"certificate-{certificate.CertificateNumber}.pdf");
+    var bytes = await database.ReadFileAsync(artifactPath, ct);
+    return bytes is null ? Results.NotFound() : Results.File(bytes, "application/pdf", $"certificate-{certificate.CertificateNumber}.pdf");
 });
 
 app.MapGet("/internal/health", (HttpRequest request, IOptions<PlatformOptions> options) => Authorized(request, options) ? Results.Ok(new { status = "ok" }) : Results.Unauthorized());
@@ -320,8 +351,16 @@ app.MapPost("/internal/demo/issue", async (DemoIssueRequest body, HttpRequest re
         EventName = string.IsNullOrWhiteSpace(body.EventName)
             ? (targetEventId == "local-demo" ? "Local testing event" : targetEventId)
             : body.EventName.Trim(),
-        TemplateId = "default"
+        TemplateId = string.IsNullOrWhiteSpace(body.TemplateId) ? "default" : body.TemplateId.Trim()
     };
+
+    if (!string.IsNullOrWhiteSpace(body.EventName)) eventOptions.EventName = body.EventName.Trim();
+    if (!string.IsNullOrWhiteSpace(body.TemplateId)) eventOptions.TemplateId = body.TemplateId.Trim();
+    try { artifacts.ValidateTemplate(eventOptions.TemplateId, body.Layout); }
+    catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
 
     var sourceId = Guid.NewGuid().ToString("N");
     var submission = new SheetSubmission(
@@ -360,6 +399,14 @@ app.MapPost("/internal/issue/batch", async (BatchIssueRequest body, HttpRequest 
             : body.EventName.Trim(),
         TemplateId = string.IsNullOrWhiteSpace(body.TemplateId) ? "default" : body.TemplateId.Trim()
     };
+
+    if (!string.IsNullOrWhiteSpace(body.EventName)) eventOptions.EventName = body.EventName.Trim();
+    if (!string.IsNullOrWhiteSpace(body.TemplateId)) eventOptions.TemplateId = body.TemplateId.Trim();
+    try { artifacts.ValidateTemplate(eventOptions.TemplateId, body.Layout); }
+    catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
 
     var results = new List<object>();
     foreach (var recipient in body.Recipients)
@@ -400,7 +447,7 @@ app.MapPost("/internal/issue/batch", async (BatchIssueRequest body, HttpRequest 
             {
                 success = false,
                 name = recipient.Name,
-                error = ex.Message
+                error = RecipientIssueError(ex)
             });
         }
     }
@@ -408,73 +455,15 @@ app.MapPost("/internal/issue/batch", async (BatchIssueRequest body, HttpRequest 
     return Results.Ok(results);
 });
 
-app.MapPost("/internal/auth/register", async (RegisterRequest body, HttpRequest request, IOptions<PlatformOptions> options, CertificateRepository repository, CancellationToken ct) =>
+// Browser sessions are owned by the Next.js gateway. Legacy token endpoints never
+// persisted or validated their tokens, so they must not issue credentials.
+foreach (var action in new[] { "register", "login", "refresh", "logout" })
 {
-    if (!Authorized(request, options)) return Results.Unauthorized();
-    if (string.IsNullOrWhiteSpace(body.Name) || string.IsNullOrWhiteSpace(body.Email) || string.IsNullOrWhiteSpace(body.Password))
-    {
-        return Results.BadRequest(new { error = "Name, email, and password are required." });
-    }
-
-    var existing = await repository.FindUserByEmailAsync(body.Email, ct);
-    if (existing is not null)
-    {
-        return Results.Conflict(new { error = "An account with this email already exists." });
-    }
-
-    var hash = PasswordHasher.HashPassword(body.Password);
-    var user = await repository.CreateUserAsync(body.Name, body.Email, hash, "admin", ct);
-    var accessToken = PasswordHasher.GenerateToken();
-    var refreshToken = PasswordHasher.GenerateToken();
-
-    return Results.Ok(new AuthResponse(
-        accessToken,
-        refreshToken,
-        new UserInfo(user.Id, user.Name, user.Email, user.Role)));
-});
-
-app.MapPost("/internal/auth/login", async (LoginRequest body, HttpRequest request, IOptions<PlatformOptions> options, CertificateRepository repository, CancellationToken ct) =>
-{
-    if (!Authorized(request, options)) return Results.Unauthorized();
-    if (string.IsNullOrWhiteSpace(body.Email) || string.IsNullOrWhiteSpace(body.Password))
-    {
-        return Results.BadRequest(new { error = "Email and password are required." });
-    }
-
-    var user = await repository.FindUserByEmailAsync(body.Email, ct);
-    if (user is null || !PasswordHasher.VerifyPassword(body.Password, user.PasswordHash))
-    {
-        return Results.Unauthorized();
-    }
-
-    var accessToken = PasswordHasher.GenerateToken();
-    var refreshToken = PasswordHasher.GenerateToken();
-
-    return Results.Ok(new AuthResponse(
-        accessToken,
-        refreshToken,
-        new UserInfo(user.Id, user.Name, user.Email, user.Role)));
-});
-
-app.MapPost("/internal/auth/refresh", (RefreshRequest body, HttpRequest request, IOptions<PlatformOptions> options) =>
-{
-    if (!Authorized(request, options)) return Results.Unauthorized();
-    if (string.IsNullOrWhiteSpace(body.RefreshToken))
-    {
-        return Results.BadRequest(new { error = "Refresh token is required." });
-    }
-
-    var accessToken = PasswordHasher.GenerateToken();
-    var refreshToken = PasswordHasher.GenerateToken();
-
-    return Results.Ok(new
-    {
-        accessToken,
-        refreshToken
-    });
-});
-
-app.MapPost("/internal/auth/logout", () => Results.Ok(new { success = true }));
+    app.MapPost($"/internal/auth/{action}", (HttpRequest request, IOptions<PlatformOptions> options) =>
+        Authorized(request, options)
+            ? Results.Json(new { error = "Use the gateway authentication endpoint." }, statusCode: 410)
+            : Results.Unauthorized());
+}
 
 app.MapPost("/internal/events/{eventId}/poll-now", async (string eventId, HttpRequest request, IOptions<PlatformOptions> options, CertificateIssuanceWorker worker, CancellationToken ct) =>
 {

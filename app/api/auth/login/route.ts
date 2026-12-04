@@ -1,43 +1,40 @@
-import { NextResponse } from 'next/server';
-import { findUserByEmail, verifyPassword, generateToken } from '@/lib/server/auth';
+import { NextResponse } from 'next/server'
+import { createSession, matchesCredential, SESSION_COOKIE, SESSION_LIFETIME, throttleLogin } from '@/lib/server/session'
+import { apiError, readJsonObject } from '@/lib/server/http'
+import { denyCrossOrigin } from '@/lib/server/staff'
 
-export const dynamic = 'force-dynamic';
+export const dynamic = 'force-dynamic'
 
 export async function POST(request: Request) {
+  const denied = denyCrossOrigin(request)
+  if (denied) return denied
   try {
-    const { email, password } = await request.json();
-    if (!email || !password) {
-      return NextResponse.json({ error: 'Email and password are required.' }, { status: 400 });
+    const { email, password } = await readJsonObject(request, 8192)
+    if (typeof email !== 'string' || email.length > 254 || typeof password !== 'string' || password.length > 1024) {
+      return NextResponse.json({ error: 'Invalid email or password.' }, { status: 401 })
     }
-
-    const user = findUserByEmail(email);
-    if (!user || !verifyPassword(password, user.password_hash)) {
-      return NextResponse.json({ error: 'Invalid email or password' }, { status: 401 });
+    const configuredEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase()
+    const configuredPassword = process.env.ADMIN_PASSWORD
+    if (!configuredEmail || !configuredPassword || configuredPassword.length < 12 || (process.env.SESSION_SECRET?.length ?? 0) < 32) {
+      return NextResponse.json({ error: 'Administrator login is unavailable.' }, { status: 503 })
     }
-
-    const accessToken = generateToken();
-    const refreshToken = generateToken();
-
-    const data = {
-      accessToken,
-      refreshToken,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-      },
-    };
-
-    const res = NextResponse.json(data);
-    res.cookies.set('credentia-session', '1', {
-      path: '/',
-      maxAge: 60 * 60 * 24 * 30, // 30 days
-      httpOnly: false,
-      sameSite: 'lax',
-    });
-    return res;
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const ip = request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim().slice(0, 64) || 'unknown'
+    const accountMatches = matchesCredential(email.trim().toLowerCase(), configuredEmail)
+    if (!await throttleLogin(`ip:${ip}`) || (accountMatches && !await throttleLogin(`account:${configuredEmail}`))) {
+      return NextResponse.json({ error: 'Too many sign-in attempts. Try again later.' }, { status: 429, headers: { 'Retry-After': '900' } })
+    }
+    if (!accountMatches || !matchesCredential(password, configuredPassword)) {
+      return NextResponse.json({ error: 'Invalid email or password.' }, { status: 401 })
+    }
+    const response = NextResponse.json(
+      { accessToken: '', refreshToken: '', user: { id: 1, name: 'Administrator', email: configuredEmail, role: 'admin' } },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    )
+    response.cookies.set(SESSION_COOKIE, await createSession(), {
+      path: '/', maxAge: SESSION_LIFETIME, httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax',
+    })
+    return response
+  } catch (error) {
+    return apiError(error)
   }
 }
