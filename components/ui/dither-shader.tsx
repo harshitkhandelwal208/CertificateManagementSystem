@@ -161,7 +161,7 @@ export const DitherShader: React.FC<DitherShaderProps> = ({
   backgroundColor = "transparent",
   objectFit = "cover",
   threshold = 0.5,
-  animated = false,
+  animated: animate = false,
   animationSpeed = 0.02,
   className,
 }) => {
@@ -172,11 +172,23 @@ export const DitherShader: React.FC<DitherShaderProps> = ({
   const imageDataRef = useRef<ImageData | null>(null);
   const outputImageRef = useRef<ImageData | null>(null);
   const outputBuf32Ref = useRef<Uint32Array | null>(null);
+  const [motionAllowed, setMotionAllowed] = useState(false);
+  const animated = animate && motionAllowed;
 
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
   });
+
+  useEffect(() => {
+    if (!animate) return;
+
+    const motion = window.matchMedia("(prefers-reduced-motion: no-preference)");
+    const updateMotion = () => setMotionAllowed(motion.matches);
+    updateMotion();
+    motion.addEventListener("change", updateMotion);
+    return () => motion.removeEventListener("change", updateMotion);
+  }, [animate]);
 
   const parsedPrimaryColor = parseColor(primaryColor);
   const parsedSecondaryColor = parseColor(secondaryColor);
