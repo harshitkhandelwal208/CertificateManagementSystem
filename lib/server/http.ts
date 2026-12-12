@@ -14,6 +14,11 @@ export function stringField(value: unknown, name: string, max = 200, required = 
   if (typeof value !== 'string' || !value.trim() || value.length > max) throw new ApiError(`A valid ${name} is required (maximum ${max} characters).`)
   return value.trim()
 }
+export function emailField(value: unknown): string {
+  const email = stringField(value, 'email', 254)
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError('A valid recipient email is required.')
+  return email
+}
 export function pageNumber(value: string | null, fallback: number, max = 1000000) {
   if (value === null) return fallback
   if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > max) throw new ApiError('Invalid pagination parameters.')

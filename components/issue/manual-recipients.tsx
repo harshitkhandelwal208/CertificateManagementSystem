@@ -19,7 +19,7 @@ export function ManualRecipients({ onChange }: { onChange: (valid: boolean, reci
 
   useEffect(() => {
     const filled = recipients.filter(({ name, email }) => name.trim() || email.trim())
-    const valid = filled.length > 0 && filled.every(({ name, email }) => name.trim() && (!email.trim() || validAddress.test(email.trim())))
+    const valid = filled.length > 0 && filled.every(({ name, email }) => name.trim() && validAddress.test(email.trim()))
     onChange(valid, filled)
   }, [onChange, recipients])
 
@@ -36,7 +36,7 @@ export function ManualRecipients({ onChange }: { onChange: (valid: boolean, reci
             <Input autoComplete="off" maxLength={200} className="mt-1 bg-card" placeholder="e.g. Alex Morgan" value={recipient.name} onChange={(event) => update(recipient.id, "name", event.target.value)} />
           </label>
           <label className="min-w-0 text-xs font-bold text-foreground">
-            Email <span className="font-medium text-muted-foreground">(optional)</span><span className="sr-only"> for recipient {index + 1}</span>
+            Email<span className="sr-only"> for recipient {index + 1}</span>
             <Input type="email" autoComplete="off" maxLength={254} className="mt-1 bg-card" placeholder="name@example.org" value={recipient.email} onChange={(event) => update(recipient.id, "email", event.target.value)} />
           </label>
           <Button type="button" variant="outline" size="icon" disabled={recipients.length === 1} onClick={() => setRecipients((rows) => rows.filter((row) => row.id !== recipient.id))}

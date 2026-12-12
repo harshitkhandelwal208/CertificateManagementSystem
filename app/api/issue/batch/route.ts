@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { issueBatchCertificates } from '@/lib/server/issuer';
 import { query } from '@/lib/server/db';
 import { runtimeFileExists } from '@/lib/server/files';
-import { readJsonObject, apiError, ApiError, stringField } from '@/lib/server/http';
+import { readJsonObject, apiError, ApiError, stringField, emailField } from '@/lib/server/http';
 import { validateLayout } from '@/lib/server/validation';
 
 export const dynamic = 'force-dynamic';
@@ -27,7 +27,7 @@ export const POST = withStaff(async (request: Request) => {
       const row = recipient as Record<string, unknown>;
       return {
         name: stringField(row.name || row.fullName, 'recipient name', 200),
-        email: stringField(row.email, 'email', 254, false) || undefined,
+        email: emailField(row.email),
         phone: stringField(row.phone, 'phone', 40, false) || undefined,
       };
     });

@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { issueSingleCertificate } from '@/lib/server/issuer';
 import { query } from '@/lib/server/db';
 import { runtimeFileExists } from '@/lib/server/files';
-import { readJsonObject, apiError, ApiError, stringField } from '@/lib/server/http';
+import { readJsonObject, apiError, ApiError, stringField, emailField } from '@/lib/server/http';
 import { validateLayout } from '@/lib/server/validation';
 
 export const dynamic = 'force-dynamic';
@@ -22,12 +22,12 @@ export const POST = withStaff(async (request: Request) => {
 
     if (!await runtimeFileExists(`templates/${templateId}.pdf`)) throw new ApiError('Certificate template not found.', 404);
     stringField(fullName, 'recipient name', 200);
-    if (email) stringField(email, 'email', 254);
+    const recipientEmail = emailField(email);
     const result = await issueSingleCertificate({
       fullName: fullName.trim(),
       eventId: eventId ? stringField(eventId, 'event ID', 100) : undefined,
       eventName: eventName ? stringField(eventName, 'event name', 200) : undefined,
-      email: email ? stringField(email, 'email', 254) : undefined,
+      email: recipientEmail,
       phone: phone ? stringField(phone, 'phone', 40) : undefined,
       templateId: templateId?.trim(),
       layout: validateLayout(layout),

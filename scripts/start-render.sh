@@ -3,9 +3,10 @@ set -Eeuo pipefail
 
 VERIFY_PID=""
 NODE_PID=""
+ENGINE_PID=""
 cleanup() {
   trap - EXIT SIGTERM SIGINT
-  for process_id in "$VERIFY_PID" "$NODE_PID"; do
+  for process_id in "$VERIFY_PID" "$NODE_PID" "$ENGINE_PID"; do
     if [[ -n "$process_id" ]]; then kill "$process_id" 2>/dev/null || true; fi
   done
   wait 2>/dev/null || true
@@ -69,6 +70,9 @@ NODE
 cd /app
 dotnet "$ENGINE_DLL_PATH" initialize
 
+ASPNETCORE_URLS=http://127.0.0.1:5002 dotnet "$ENGINE_DLL_PATH" &
+ENGINE_PID=$!
+
 cd /app/verification
 ASPNETCORE_URLS=http://127.0.0.1:5001 dotnet CertificateVerification.Web.dll &
 VERIFY_PID=$!
@@ -96,7 +100,7 @@ echo "Certificate platform listening on port ${PORT}."
 # Restart the container when either service exits, including an unexpected clean
 # exit, so a healthy gateway cannot mask a dead verification service.
 set +e
-wait -n "$VERIFY_PID" "$NODE_PID"
+wait -n "$VERIFY_PID" "$NODE_PID" "$ENGINE_PID"
 service_status=$?
 set -e
 if [[ "$service_status" -eq 0 ]]; then service_status=1; fi

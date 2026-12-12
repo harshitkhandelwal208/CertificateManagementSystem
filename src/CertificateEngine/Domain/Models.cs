@@ -73,7 +73,7 @@ public sealed record DeliveryRecord(
     string? ProviderMessageId,
     string? LastError);
 
-public sealed record SendResult(bool Success, string? ProviderMessageId, string? Error, bool IsTransient)
+public sealed record SendResult(bool Success, string? ProviderMessageId, string? Error, bool IsTransient, bool IsRateLimited = false)
 {
     public static SendResult Sent(string providerMessageId) => new(true, providerMessageId, null, false);
     public static SendResult TransientFailure(string error) => new(false, null, error, true);

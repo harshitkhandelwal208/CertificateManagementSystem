@@ -126,28 +126,10 @@ public sealed class CertificateRepository(CertificateDatabase database)
                 ["signerThumbprint"] = signerThumbprint
             }, cancellationToken);
 
-        var hasWhatsApp = eventOptions.SendWhatsApp && !string.IsNullOrWhiteSpace(certificate.ParticipantPhone);
-        if (hasWhatsApp)
-        {
-            await InsertDeliveryAsync(connection, transaction, certificateId, DeliveryChannel.WhatsApp,
-                certificate.ParticipantPhone!, now, cancellationToken);
-        }
-
-        var sendEmailImmediately = eventOptions.SendEmail
-            && !string.IsNullOrWhiteSpace(certificate.ParticipantEmail)
-            && (!hasWhatsApp || !eventOptions.EmailFallbackForWhatsApp);
-        if (sendEmailImmediately)
+        if (!string.IsNullOrWhiteSpace(certificate.ParticipantEmail))
         {
             await InsertDeliveryAsync(connection, transaction, certificateId, DeliveryChannel.Email,
-                certificate.ParticipantEmail!, now, cancellationToken);
-        }
-
-        if (!hasWhatsApp
-            && eventOptions.EmailFallbackForWhatsApp
-            && !string.IsNullOrWhiteSpace(certificate.ParticipantEmail))
-        {
-            await InsertDeliveryAsync(connection, transaction, certificateId, DeliveryChannel.Email,
-                certificate.ParticipantEmail!, now, cancellationToken);
+                certificate.ParticipantEmail, now, cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);
@@ -260,6 +242,22 @@ public sealed class CertificateRepository(CertificateDatabase database)
                 ["providerMessageId"] = providerMessageId
             }, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task DeferRateLimitedDeliveryAsync(DeliveryRecord delivery, CancellationToken cancellationToken)
+    {
+        await using var connection = await database.OpenConnectionAsync(cancellationToken);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE deliveries SET status = 'Pending', attempt_count = CASE WHEN attempt_count > 0 THEN attempt_count - 1 ELSE 0 END,
+                next_attempt_at = @nextAttempt, last_error = @error, updated_at = @now
+            WHERE id = @id AND status = 'Processing';
+            """;
+        command.Parameters.AddWithValue("@nextAttempt", Format(DateTimeOffset.UtcNow.AddHours(24)));
+        command.Parameters.AddWithValue("@now", Format(DateTimeOffset.UtcNow));
+        command.Parameters.AddWithValue("@error", "Brevo rate limit reached; retry scheduled.");
+        command.Parameters.AddWithValue("@id", delivery.Id);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     public async Task<bool> FailDeliveryAsync(

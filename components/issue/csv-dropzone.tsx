@@ -33,10 +33,10 @@ function parseCsv(text: string): { recipients: ParsedRecipient[]; error: string 
   const nameIndex = headerParts.findIndex((h) => h.includes("name") || h.includes("participant") || h.includes("student"))
   const emailIndex = headerParts.findIndex((h) => h.includes("email") || h.includes("mail"))
 
-  if (nameIndex === -1) {
+  if (nameIndex === -1 || emailIndex === -1) {
     return {
       recipients: [],
-      error: 'CSV header must include a "Name" column (e.g., Name, Email).',
+      error: 'CSV header must include Name and Email columns.',
     }
   }
 
@@ -66,6 +66,9 @@ function parseCsv(text: string): { recipients: ParsedRecipient[]; error: string 
     const name = cols[nameIndex]?.replace(/^["']|["']$/g, "").trim()
     const email = emailIndex >= 0 ? cols[emailIndex]?.replace(/^["']|["']$/g, "").trim() : undefined
 
+    if (!name || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return { recipients: [], error: `Row ${i + 1} requires a name and valid email.` }
+    }
     if (name) {
       recipients.push({ name, email: email || undefined })
     }
@@ -209,7 +212,7 @@ export function CsvDropzone({ onFileAccepted, onReset }: CsvDropzoneProps) {
       <span className="grid size-12 place-items-center rounded-xl bg-accent text-primary"><FileSpreadsheet className="size-5" aria-hidden="true" /></span>
       <div>
         <p className="text-sm font-extrabold">Choose a CSV file</p>
-        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Drop a file or browse. Include a Name column. Email is optional.</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Drop a file or browse. Include Name and Email columns.</p>
       </div>
       <input
         ref={inputRef}

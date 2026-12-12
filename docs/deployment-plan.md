@@ -79,3 +79,9 @@ Actual provisioning requires an authenticated Neon account, an authenticated Ren
 The initial release was validated at commit `eca295c`. The production build, .NET suite, and PostgreSQL integration test passed. The Docker deployment rehearsal used a disposable PostgreSQL 16 database and test signing keys to check staff access, template uploads, signed issuance, public verification, revocation, and logout.
 
 The [live Render health endpoint](https://certificatemanagementsystem.onrender.com/api/health) returned HTTP 200 with `{"status":"ok"}` on December 4, 2026. Repeat the release checks above after a runtime configuration or code change.
+
+### Certificate email delivery
+
+Create a free Brevo account, request transactional email activation, and verify the sender email address in Brevo. Set `Brevo__ApiKey`, `Brevo__FromAddress`, and optionally `Brevo__FromName` in Render environment variables. The API key is a secret; never commit it. Redeploy, issue a certificate to an address you control, and check that the signed PDF and verification link arrive. Brevo's free plan and account approval are subject to its current terms and quota. A free email address may be replaced by a Brevo sender address; an authenticated domain improves deliverability. The Render URL is not an email domain.
+
+The delivery worker runs only while the Render service is running. Free services may sleep, delaying queued emails until the service wakes. Provider acceptance does not guarantee inbox delivery. A network interruption after provider acceptance can cause a duplicate on retry.

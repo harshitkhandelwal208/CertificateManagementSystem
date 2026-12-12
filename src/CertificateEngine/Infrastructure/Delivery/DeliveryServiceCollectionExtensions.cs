@@ -14,8 +14,9 @@ public static class DeliveryServiceCollectionExtensions
 
         services.AddOptions();
         services.AddHttpClient(WhatsAppDeliveryChannel.HttpClientName);
+        services.AddHttpClient("Brevo");
         services.TryAddEnumerable(
-            ServiceDescriptor.Singleton<IDeliveryChannel, SmtpDeliveryChannel>());
+            ServiceDescriptor.Singleton<IDeliveryChannel, BrevoDeliveryChannel>());
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IDeliveryChannel, WhatsAppDeliveryChannel>());
         services.AddHostedService<DeliveryWorker>();

@@ -24,12 +24,14 @@ public sealed class DeliveryWorker : BackgroundService
             "Email fallback could not be queued for certificate {CertificateId}.");
 
     private readonly CertificateRepository _repository;
+    private readonly CertificateDatabase _database;
     private readonly ReadOnlyDictionary<DeliveryChannel, IDeliveryChannel> _channels;
     private readonly IOptions<PlatformOptions> _platformOptions;
     private readonly ILogger<DeliveryWorker> _logger;
 
     public DeliveryWorker(
         CertificateRepository repository,
+        CertificateDatabase database,
         IEnumerable<IDeliveryChannel> channels,
         IOptions<PlatformOptions> platformOptions,
         ILogger<DeliveryWorker> logger)
@@ -40,6 +42,7 @@ public sealed class DeliveryWorker : BackgroundService
         ArgumentNullException.ThrowIfNull(logger);
 
         _repository = repository;
+        _database = database;
         _channels = new ReadOnlyDictionary<DeliveryChannel, IDeliveryChannel>(
             channels.ToDictionary(channel => channel.Channel));
         _platformOptions = platformOptions;
@@ -71,6 +74,12 @@ public sealed class DeliveryWorker : BackgroundService
                 delivery,
                 result.ProviderMessageId,
                 cancellationToken);
+            return true;
+        }
+
+        if (result.IsRateLimited)
+        {
+            await _repository.DeferRateLimitedDeliveryAsync(delivery, cancellationToken);
             return true;
         }
 
@@ -169,19 +178,10 @@ public sealed class DeliveryWorker : BackgroundService
 
         try
         {
-            var artifactPath = ResolveArtifactPath(
-                platformOptions.DataDirectory,
-                certificate.ArtifactPath);
-            await using var artifact = new FileStream(
-                artifactPath,
-                new FileStreamOptions
-                {
-                    Mode = FileMode.Open,
-                    Access = FileAccess.Read,
-                    Share = FileShare.Read,
-                    BufferSize = 64 * 1024,
-                    Options = FileOptions.Asynchronous | FileOptions.SequentialScan
-                });
+            var bytes = await _database.ReadFileAsync(certificate.ArtifactPath, cancellationToken);
+            if (bytes is null)
+                return SendResult.PermanentFailure("The certificate PDF was not found.");
+            await using var artifact = new MemoryStream(bytes, writable: false);
             var request = new DeliveryRequest(
                 delivery,
                 certificate,
