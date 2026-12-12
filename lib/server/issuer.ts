@@ -1,3 +1,4 @@
+import { withIssuanceSlot } from './issuance-limit'
 import { execFile } from "node:child_process"
 import path from "node:path"
 import os from "node:os"
@@ -87,7 +88,7 @@ export interface BatchIssueResult {
 import fs from "node:fs"
 import { getApiKey } from "@/lib/api"
 
-export function issueSingleCertificate(params: SingleIssueParams): Promise<SingleIssueResult> {
+function issueSingleCertificateImpl(params: SingleIssueParams): Promise<SingleIssueResult> {
   const engineUrl = process.env.ENGINE_URL
   const apiKey = getApiKey()
 
@@ -95,6 +96,7 @@ export function issueSingleCertificate(params: SingleIssueParams): Promise<Singl
     return (async () => {
         const res = await fetch(`${engineUrl.replace(/\/+$/, "")}/internal/demo/issue`, {
           method: "POST",
+          signal: AbortSignal.timeout(300_000),
           headers: {
             "Content-Type": "application/json",
             "X-Api-Key": apiKey,
@@ -121,7 +123,7 @@ export function issueSingleCertificate(params: SingleIssueParams): Promise<Singl
   return executeIssuer<SingleIssueResult>("issue", params)
 }
 
-export function issueBatchCertificates(params: BatchIssueParams): Promise<BatchIssueResult> {
+function issueBatchCertificatesImpl(params: BatchIssueParams): Promise<BatchIssueResult> {
   const engineUrl = process.env.ENGINE_URL
   const apiKey = getApiKey()
 
@@ -129,6 +131,7 @@ export function issueBatchCertificates(params: BatchIssueParams): Promise<BatchI
     return (async () => {
         const res = await fetch(`${engineUrl.replace(/\/+$/, "")}/internal/issue/batch`, {
           method: "POST",
+          signal: AbortSignal.timeout(300_000),
           headers: {
             "Content-Type": "application/json",
             "X-Api-Key": apiKey,
@@ -186,4 +189,11 @@ function executeIssuer<T>(command: "issue" | "issue-batch", params: SingleIssueP
     child.stdin?.once("error", () => {})
     child.stdin?.end(JSON.stringify(params))
   })
+}
+
+export function issueSingleCertificate(params: SingleIssueParams): Promise<SingleIssueResult> {
+  return withIssuanceSlot(() => issueSingleCertificateImpl(params))
+}
+export function issueBatchCertificates(params: BatchIssueParams): Promise<BatchIssueResult> {
+  return withIssuanceSlot(() => issueBatchCertificatesImpl(params))
 }

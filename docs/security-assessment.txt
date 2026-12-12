@@ -1,0 +1,170 @@
+REMEDIATION UPDATE — 2026-12-12
+Supersedes the report-only status below. Application fixes are now authorized.
+
+Implemented:
+- Management routes require the internal API key even for loopback requests.
+- Failed-source blocking remains; account failure budgets no longer deny valid
+  credentials from another source. Successful logins do not increment budgets.
+  Users sharing a blocked source IP can still be affected; trusted proxy header
+  configuration and edge rate limiting remain deployment requirements.
+- Gateway single/batch issuance shares one PostgreSQL advisory-lock slot across
+  instances. Excess jobs receive 429; connection destruction releases the slot
+  on success/error. HTTP issuer calls now have a five-minute timeout.
+  This bounds gateway issuance; direct internal engine clients and independent
+  CLI invocations do not participate and must remain restricted to trusted use.
+- Session hashes bind to administrator identity, password and SESSION_VERSION.
+  Credential changes invalidate existing cookies on updated instances. Deploy
+  all instances consistently; increment SESSION_VERSION for explicit global
+  revocation (and on credential rollback). This change signs existing users out.
+
+Executed remediation tests:
+- Disposable PostgreSQL 17 container on 127.0.0.1:55439, synthetic data only.
+- Actual PostgreSQL schema/runtime-file integration test: 1 passed.
+- tests/security/postgres-regression.cjs: passed login lockout/source controls,
+  password rotation, logout, competing database lock, simultaneous local calls,
+  and lock release after simulated issuer failure.
+- Live optional engine: six unauthenticated loopback management routes returned
+  401; API-key-authenticated management page returned 200. Disposable SQLite
+  data and signing disabled for this authorization-only HTTP check.
+- Full .NET suite: 28 passed. Separate PostgreSQL test above verifies the branch
+  that silently returns in the ordinary suite when DATABASE_URL is absent.
+- TypeScript check passed before final source-block refinement; final recheck
+  recorded in chat.
+
+Limits: no PentAGI scan ran (no LLM provider configured). No production probing,
+full signed-certificate end-to-end smoke, stress test, or comprehensive database
+penetration test is claimed. Database tests verify selected security behavior,
+not every SQL query, role grant, backup policy or cryptographic property.
+Test container is stopped after checks; its disposable data remains available.
+
+ORIGINAL BASELINE REPORT (historical, prior to remediation)
+==========================================================
+
+SECURITY ASSESSMENT — 2026-12-12
+
+Status: PARTIAL; Strix and end-to-end penetration testing are BLOCKED.
+This is a source-review and existing-test report, not a completed Strix scan or
+security certification. No application fixes or production changes were made.
+
+SCOPE AND EVIDENCE
+Reviewed Next.js API authentication wrappers, login/logout/session handling,
+origin checks, security headers, file/template handling, issuance execution,
+database access helpers, optional .NET management authorization, public verifier,
+deployment bindings and test configuration. This was not an exhaustive review
+of every dependency or all certificate cryptography and delivery internals.
+No production endpoint was attacked. No credentials were printed.
+
+EXECUTED CHECKS
+- dotnet test CertificatePlatform.sln --no-restore -m:1: 28 passed, 0 failed.
+  Required execution outside sandbox because MSBuild local sockets were denied.
+  IMPORTANT: PostgresIntegrationTests.cs:14 returns without assertions when
+  DATABASE_URL is absent. It was absent here. Database integration was NOT tested.
+- node node_modules/typescript/bin/tsc --noEmit: passed.
+- dotnet list CertificatePlatform.sln package --vulnerable --include-transitive
+  --format json: completed, no vulnerable packages reported. This is a package
+  advisory result, not proof of application security or freshly fetched data.
+- npm audit: blocked by missing npm lockfile; project uses pnpm. pnpm/corepack
+  unavailable. JavaScript dependency advisory assessment remains outstanding.
+- Tracked key/environment filename check: only environment example files found;
+  not a full secret-content or Git-history scan.
+- Strix: not installed; Docker executable/socket and LLM credentials unavailable.
+  Upstream prerequisites: https://github.com/usestrix/strix#-quick-start
+- tests/security-smoke.test.mjs: reviewed, NOT run. Requires disposable local
+  database, signing material, verifier, app, and test login credentials.
+
+PRIORITIZED FINDINGS AND REQUIRED VALIDATION
+
+1. CONDITIONAL HIGH — loopback grants management authority without a key
+Evidence: src/CertificateEngine/Program.cs:238-240, ManagementAuthorized.
+Any request whose socket peer is loopback bypasses X-Api-Key checking for
+management listing, issuing, revoking, polling and download routes. A reverse
+proxy to this optional service would make external requests appear local.
+Default Render startup uses an on-demand signer and a separate verifier; public
+exposure of these management routes has NOT been established.
+Fix: require explicit credentials even on loopback; disable management routes
+by default, and enforce origin/CSRF protection if browser access is retained.
+Validation: in disposable service, issue unauthenticated loopback requests to
+management routes and repeat through a local proxy; require 401/403 everywhere.
+
+2. MEDIUM — administrator login can be deliberately locked out
+Evidence: app/api/auth/login/route.ts and lib/server/session.ts throttleLogin.
+Ten attempts for the configured email consume the account-wide 15-minute
+budget before password verification, including successful sign-ins. A caller
+knowing the administrator email can repeatedly deny legitimate login.
+Fix: balance account throttling with per-source controls, progressive delays,
+MFA/recovery and alerting; avoid success traffic consuming failure budgets.
+Do not simply remove account throttling, which limits distributed guessing.
+Validation: ten invalid attempts then valid login from another source; verify
+recovery and resistance to distributed guessing. Runtime reproduction pending.
+
+3. MEDIUM — unbounded concurrency for costly authenticated operations
+Evidence: lib/server/issuer.ts executeIssuer starts a process per request;
+app/api/issue/batch/route.ts permits 100 recipients per request. No application
+queue/concurrency quota was found on these paths. Timeouts bound duration, not
+simultaneous process count. Public verification/download also need load limits.
+Impact: compromised staff access can exhaust CPU/memory; unauthenticated public
+resource exhaustion is a hypothesis requiring measurement, not a proven exploit.
+Fix: bounded issuance queue, global/per-account concurrency limits, public route
+rate limits and resource budgets. Validate under controlled local load.
+
+4. MEDIUM HARDENING — single shared administrator, no MFA or user revocation
+Evidence: login uses ADMIN_EMAIL/ADMIN_PASSWORD; auth_sessions stores token hash
+and expiry without a user identifier. Registration is disabled by design.
+This is not an authentication bypass, but limits staff attribution and targeted
+offboarding. Changing ADMIN_PASSWORD does not invalidate existing sessions;
+they remain valid until expiry (8 hours) or deletion.
+Fix: named staff identities, MFA, roles if needed, audit actor IDs, and explicit
+session revocation on password changes or incidents. Test old-cookie rejection.
+
+5. LOW HARDENING — permissive script CSP
+Evidence: next.config.mjs production script-src includes 'unsafe-inline'.
+This weakens defense against HTML/script injection; no working XSS was found.
+Fix: compatible nonce/hash-based CSP; consider default-src and connect-src.
+Validate hydration, PDF worker and analytics in a production build.
+
+6. MEDIUM ASSURANCE GAP — database test reports success without running
+Evidence: tests/CertificateEngine.Tests/PostgresIntegrationTests.cs:14.
+Fix: mark missing prerequisites as an explicit skip locally; require disposable
+PostgreSQL integration execution in security/release CI. Assert test execution
+and run complete issuance/verification/revocation/logout smoke coverage.
+
+7. DEPLOYMENT/PRIVACY CHECKS — pending, not confirmed vulnerabilities
+- Login trusts the last x-forwarded-for address. Confirm the production edge
+  overwrites/appends it predictably and direct service access is blocked.
+- Public verifier intentionally exposes name/event and revocation reason;
+  public download intentionally needs only an unguessable ID. Confirm consent,
+  data minimization and that free-text revocation reasons cannot expose secrets.
+- Verifier permits all CORS origins. This is not itself an auth bypass for
+  intentionally public data; retain loopback-only binding and review exposure.
+- README warns historical credentials/records may remain in Git history.
+  Run a redacted history secret scan and verify rotations; current filename
+  checks do not establish historical cleanup.
+- Confirm key custody, signing certificate renewal/revocation policy, backup
+  restore, least-privilege database grants, dependency/image advisories and
+  log retention. These were not validated in this assessment.
+
+CONTROLS OBSERVED IN SOURCE (NOT ALL RUNTIME-VERIFIED)
+Staff API handlers use withStaff; registration disabled; cryptographically
+random opaque sessions with keyed hashes and expiry; HttpOnly/SameSite cookies
+and production Secure flag; logout deletes sessions; cross-origin mutation
+checks; parameterized SQL helpers; body/upload limits; static PDF active-content
+checks; image pixel limits; child process arguments avoid shell interpolation;
+download hashes and revocation checks; validated remote DB TLS; nonroot Docker
+user; verifier bound to loopback in Render startup.
+
+REMAINING WORK TO COMPLETE REQUESTED STRIX ASSESSMENT
+1. Provide Docker and Strix plus a provider/model and LLM credential through a
+   local secret mechanism (never paste API keys into the report or chat).
+2. Prepare a sanitized project copy and disposable PostgreSQL, test CA/signing
+   keys, synthetic recipients and local services. Exclude real environment
+   files, signing keys, personal records and production connection strings.
+3. Run Strix against that copy/local service with explicit scope: report only,
+   no fixes, no production/third-party targets, no external delivery, bounded
+   traffic. Inspect current CLI documentation before constructing the command.
+4. Run security-smoke.test.mjs, auth/origin/session abuse cases, upload adversarial
+   cases, signing integrity/tampering tests and controlled concurrency probes.
+5. Run pnpm dependency and container/secret-history scans, then consolidate
+   reproducible findings with sanitized evidence, severity and retest criteria.
+6. Implement and retest prioritized fixes after the requested report phase.
+
+No claim is made that everything has been tested or that this app is secure.

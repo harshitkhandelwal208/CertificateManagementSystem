@@ -236,8 +236,7 @@ string RecipientIssueError(Exception error)
 
 bool Authorized(HttpRequest request, IOptions<PlatformOptions> options) => request.Headers.TryGetValue("X-Api-Key", out var key) && key.Count == 1 && string.Equals(key[0], options.Value.InternalApiKey, StringComparison.Ordinal);
 bool ManagementAuthorized(HttpContext context, IOptions<PlatformOptions> options) =>
-    context.Connection.RemoteIpAddress is not null && IPAddress.IsLoopback(context.Connection.RemoteIpAddress)
-    || Authorized(context.Request, options);
+    Authorized(context.Request, options);
 
 async Task<IResult> ManagementPageAsync(HttpContext context, IOptions<PlatformOptions> options, CertificateRepository repository, string? notice, AuditVerificationResult? audit, CancellationToken ct)
 {

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { createSession, matchesCredential, SESSION_COOKIE, SESSION_LIFETIME, throttleLogin } from '@/lib/server/session'
+import { createSession, matchesCredential, SESSION_COOKIE, SESSION_LIFETIME, throttleLogin, loginSourceBlocked } from '@/lib/server/session'
 import { apiError, readJsonObject } from '@/lib/server/http'
 import { denyCrossOrigin } from '@/lib/server/staff'
 
@@ -19,11 +19,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Administrator login is unavailable.' }, { status: 503 })
     }
     const ip = request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim().slice(0, 64) || 'unknown'
-    const accountMatches = matchesCredential(email.trim().toLowerCase(), configuredEmail)
-    if (!await throttleLogin(`ip:${ip}`) || (accountMatches && !await throttleLogin(`account:${configuredEmail}`))) {
+    if (await loginSourceBlocked(`ip:${ip}`)) {
       return NextResponse.json({ error: 'Too many sign-in attempts. Try again later.' }, { status: 429, headers: { 'Retry-After': '900' } })
     }
-    if (!accountMatches || !matchesCredential(password, configuredPassword)) {
+    const accountMatches = matchesCredential(email.trim().toLowerCase(), configuredEmail)
+    const passwordMatches = matchesCredential(password, configuredPassword)
+    // Account-wide failures must not lock out valid credentials from other sources.
+    // Retain both source and account budgets for invalid credentials.
+    if (!accountMatches || !passwordMatches) {
+      const sourceAllowed = await throttleLogin(`ip:${ip}`)
+      const accountAllowed = accountMatches ? await throttleLogin(`account:${configuredEmail}`) : true
+      if (!sourceAllowed || !accountAllowed) {
+        return NextResponse.json({ error: 'Too many sign-in attempts. Try again later.' }, { status: 429, headers: { 'Retry-After': '900' } })
+      }
       return NextResponse.json({ error: 'Invalid email or password.' }, { status: 401 })
     }
     const response = NextResponse.json(
