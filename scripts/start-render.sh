@@ -70,7 +70,7 @@ NODE
 cd /app
 dotnet "$ENGINE_DLL_PATH" initialize
 
-ASPNETCORE_URLS=http://127.0.0.1:5002 dotnet "$ENGINE_DLL_PATH" &
+ASPNETCORE_URLS=http://127.0.0.1:5002 dotnet "$ENGINE_DLL_PATH" --serve &
 ENGINE_PID=$!
 
 cd /app/verification
