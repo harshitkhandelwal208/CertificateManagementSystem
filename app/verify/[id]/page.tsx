@@ -75,7 +75,7 @@ export default async function VerifyCertificatePage({ params }: { params: Promis
           <div className="mx-auto flex min-h-17 max-w-5xl items-center justify-between gap-4 px-5 sm:px-8">
             <Link href="/verify" className="flex items-center gap-2.5 rounded-md font-bold">
               <LogoMark decorative />
-              <span className="text-sm sm:text-base">Clinically Evolve</span>
+              <span className="text-sm sm:text-base">Clinically Evolve Foundation</span>
             </Link>
             <Link href="/verify" className="shrink-0 rounded-md px-2 py-2 text-sm font-semibold hover:underline">Verify another</Link>
           </div>

@@ -3,6 +3,9 @@ import { query } from './db'
 
 export const SESSION_COOKIE = 'credentia-session'
 export const SESSION_LIFETIME = 8 * 60 * 60
+export const LOGIN_MAX_ATTEMPTS = 5
+export const LOGIN_WINDOW_SECONDS = 15 * 60
+const LOGIN_WINDOW_MS = LOGIN_WINDOW_SECONDS * 1000
 
 function sessionHash(token: string): string {
   const secret = process.env.SESSION_SECRET
@@ -60,17 +63,17 @@ export function matchesCredential(input: string, configured: string): boolean {
 export async function throttleLogin(clientId: string): Promise<boolean> {
   const keyHash = sessionHash(`login:${clientId}`)
   const now = new Date()
-  const windowStart = new Date(now.getTime() - 15 * 60 * 1000).toISOString()
+  const windowStart = new Date(now.getTime() - LOGIN_WINDOW_MS).toISOString()
   const [row] = await query<{ attempts: number }>(`INSERT INTO auth_attempts(key_hash, attempts, window_start) VALUES ($1, 1, $2)
-    ON CONFLICT(key_hash) DO UPDATE SET attempts = CASE WHEN auth_attempts.window_start < $3 THEN 1 ELSE LEAST(auth_attempts.attempts + 1, 11) END,
-    window_start = CASE WHEN auth_attempts.window_start < $3 THEN $2 ELSE auth_attempts.window_start END RETURNING attempts`, [keyHash, now.toISOString(), windowStart])
-  return row.attempts <= 10
+    ON CONFLICT(key_hash) DO UPDATE SET attempts = CASE WHEN auth_attempts.window_start < $3 THEN 1 ELSE LEAST(auth_attempts.attempts + 1, $4) END,
+    window_start = CASE WHEN auth_attempts.window_start < $3 THEN $2 ELSE auth_attempts.window_start END RETURNING attempts`, [keyHash, now.toISOString(), windowStart, LOGIN_MAX_ATTEMPTS + 1])
+  return row.attempts <= LOGIN_MAX_ATTEMPTS
 }
 
 export async function loginSourceBlocked(clientId: string): Promise<boolean> {
   const [row] = await query(
-    'SELECT 1 FROM auth_attempts WHERE key_hash = $1 AND attempts >= 10 AND window_start > $2',
-    [sessionHash(`login:${clientId}`), new Date(Date.now() - 15 * 60 * 1000).toISOString()],
+    'SELECT 1 FROM auth_attempts WHERE key_hash = $1 AND attempts >= $2 AND window_start > $3',
+    [sessionHash(`login:${clientId}`), LOGIN_MAX_ATTEMPTS, new Date(Date.now() - LOGIN_WINDOW_MS).toISOString()],
   )
   return Boolean(row)
 }

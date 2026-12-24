@@ -25,12 +25,18 @@ const { withIssuanceSlot } = require('../../lib/server/issuance-limit.ts')
 async function main() {
   await getDb().query('DELETE FROM auth_attempts')
   const login = (password, ip = '192.0.2.1') => POST(new Request('http://localhost/api/auth/login', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'http://localhost', 'x-forwarded-for': ip },
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'http://localhost', 'x-forwarded-for': ip, 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' },
     body: JSON.stringify({ email: process.env.ADMIN_EMAIL, password })
   }))
-  for (let i = 0; i < 10; i++) assert.equal((await login('incorrect')).status, 401)
+  for (let i = 0; i < 5; i++) assert.equal((await login('incorrect')).status, 401)
   assert.equal((await login('incorrect')).status, 429)
   assert.equal((await login(process.env.ADMIN_PASSWORD)).status, 429)
+  const bot = (ip = '192.0.2.3') => POST(new Request('http://localhost/api/auth/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'http://localhost', 'x-forwarded-for': ip, 'user-agent': 'curl/8.5.0' },
+    body: JSON.stringify({ email: process.env.ADMIN_EMAIL, password: 'incorrect' })
+  }))
+  for (let i = 0; i < 5; i++) assert.equal((await bot()).status, 403)
+  assert.equal((await bot()).status, 429)
   assert.equal((await login(process.env.ADMIN_PASSWORD, '192.0.2.2')).status, 200)
   console.log('PASS: failed-login budget does not lock out valid credentials')
   const token = await session.createSession()
